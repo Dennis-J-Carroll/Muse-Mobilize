@@ -27,6 +27,12 @@ export function openDocumentRecord(id: string) {
   if (pane && useWritingView.getState().focusPaneId) useWritingView.getState().focus(pane.id);
 }
 
+/** Opens the Sources workspace on one source; the pane listens once it has mounted. */
+export function openSourceRecord(id: string) {
+  useStore.getState().openPane('sources', { title: 'Sources', region: 'main', focus: true });
+  setTimeout(() => window.dispatchEvent(new CustomEvent('muse:open-source', { detail: { sourceId: id } })), 60);
+}
+
 /** Shared identities, not copied forms: lookup always opens the existing editor. */
 export function storyRecords(s = useStore.getState()): StoryRecord[] {
   return [
@@ -37,5 +43,6 @@ export function storyRecords(s = useStore.getState()): StoryRecord[] {
     ...(s.sceneBoard?.themes ?? []).map((item) => ({ target: { kind: 'theme' as const, id: item.id }, label: item.name, group: 'Theme', words: `${item.name} ${item.motif ?? ''}`, open: () => openThemeEditor(item) })),
     ...(s.references?.items ?? []).map((item) => ({ target: { kind: 'reference' as const, id: item.id }, label: item.title, group: 'Reference', words: `${item.title} ${item.images.flatMap((image) => image.tags).join(' ')}`, open: () => openReferenceEditor(item) })),
     ...(s.goals?.milestones ?? []).map((item) => ({ target: { kind: 'goal' as const, id: item.id }, label: item.title, group: 'Goal', words: item.title, open: () => openMilestoneEditor(item) })),
+    ...(s.sources ?? []).map((item) => ({ target: { kind: 'source' as const, id: item.id }, label: item.title, group: 'Source', words: item.title, open: () => openSourceRecord(item.id) })),
   ];
 }

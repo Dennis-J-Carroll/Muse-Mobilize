@@ -1,6 +1,8 @@
+import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import { api } from './api';
 import { useStore } from './store';
+import { useThreads } from './threads';
 import type { Ticket, TicketDraft, TicketSuggestion } from '../../shared/tickets';
 
 /** Ticket list for the open project, shared by the Tickets pane and Muse replies. */
@@ -50,6 +52,45 @@ export async function deleteTicket(ticketId: string) {
   if (!id) return;
   const result = await guard(() => api.deleteTicket(id, ticketId));
   if (result && stillOpen(id)) useTickets.setState({ tickets: useTickets.getState().tickets.filter((t) => t.id !== ticketId) });
+  if (result?.trashed) await useThreads.getState().refresh();
+}
+
+/** Ticket ids that exist right now; a note naming any other ticket is back on the Board. */
+export const liveTicketIds = (tickets = useTickets.getState().tickets) => new Set(tickets.map((t) => t.id));
+
+/** Live ticket ids for components that show notes; loads tickets for this project on first use. */
+export function useLiveTicketIds(): ReadonlySet<string> {
+  const current = useStore((s) => s.project?.id ?? null);
+  const loadedFor = useTickets((s) => s.projectId);
+  const tickets = useTickets((s) => s.tickets);
+  useEffect(() => { if (current && loadedFor !== current && !useTickets.getState().loading) void loadTickets(); }, [current, loadedFor]);
+  return useMemo(() => liveTicketIds(loadedFor === current ? tickets : []), [tickets, loadedFor, current]);
+}
+
+/** Tickets are built on the Notes Board from notes. Each call refreshes notes so they leave or return to the Board. */
+export async function makeTicketFromNotes(title: string, noteIds: string[]) {
+  const id = projectId();
+  if (!id) return null;
+  const result = await guard(() => api.ticketFromNotes(id, title, noteIds));
+  if (result) put(id, result.ticket);
+  await useThreads.getState().refresh();
+  return result?.ticket ?? null;
+}
+
+export async function addNotesToTicket(ticketId: string, noteIds: string[]) {
+  const id = projectId();
+  if (!id) return false;
+  const result = await guard(() => api.addTicketNotes(id, ticketId, noteIds));
+  await useThreads.getState().refresh();
+  return Boolean(result);
+}
+
+export async function releaseNote(ticketId: string, noteId: string) {
+  const id = projectId();
+  if (!id) return false;
+  const result = await guard(() => api.releaseTicketNote(id, ticketId, noteId));
+  await useThreads.getState().refresh();
+  return Boolean(result);
 }
 
 /** A Muse suggestion becomes a ticket only here, after the writer accepts it (edited or not). */
