@@ -1,3 +1,4 @@
+import { applyDock, type DockTarget } from './dockLayout';
 import { emptyValueHistory, rememberValue, travelValue, updateHistory, useEditHistory, type ValueHistory } from './editHistory';
 import { create } from 'zustand';
 import type { ReactNode } from 'react';
@@ -94,6 +95,8 @@ interface State {
   resizePane: (paneId: string, width: number, height: number) => void;
   floatPane: (paneId: string, bounds: { x: number; y: number; width: number; height: number }) => void;
   returnPaneToLayout: (paneId: string) => void;
+  /** Dock a pane beside another (or at the end of a region) at the given size. */
+  dockPane: (paneId: string, target: DockTarget) => void;
   raisePane: (paneId: string) => void;
   tileDocuments: () => void;
   restoreDeskPanes: (panes: DeskPane[]) => void;
@@ -543,6 +546,10 @@ export const useStore = create<State>((set, get) => ({
     set({ panes: get().panes.map((pane) => pane.id === paneId
       ? { ...pane, sizeMode: 'normal', floating: { ...bounds, layer: pane.floating?.layer ?? layer + 1 } }
       : pane) });
+  },
+
+  dockPane(paneId, target) {
+    set({ panes: applyDock(get().panes, paneId, target) });
   },
 
   returnPaneToLayout(paneId) {

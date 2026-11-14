@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from 'react';
-import { useStore } from '../store';
-import type { FloatingPanel } from '../types';
-import type { WorkspaceViewport } from '../workspaceLayout';
 import { PLACEMENT_LABELS, type CardPlacement } from '../cardPlacement';
 import * as Icon from './icons';
 
-type Choice = CardPlacement | 'side-by-side';
+export type PlacementChoice = CardPlacement | 'side-by-side';
+type Choice = PlacementChoice;
 
 const GROUPS: { label: string; items: { choice: Choice; Glyph: ComponentType }[] }[] = [
   { label: 'Move', items: [
@@ -20,15 +18,17 @@ const GROUPS: { label: string; items: { choice: Choice; Glyph: ComponentType }[]
   ] },
 ];
 const ORDER = GROUPS.flatMap(group => group.items.map(item => item.choice));
-const labelFor = (choice: Choice) => choice === 'side-by-side' ? 'Side by side' : PLACEMENT_LABELS[choice];
+const defaultLabel = (choice: Choice) => choice === 'side-by-side' ? 'Side by side' : PLACEMENT_LABELS[choice];
 
-/** Snap a floating card to a half or the whole desk, or arrange every open card side by side. */
-export function CardPlacementMenu({ panel, viewport }: { panel: FloatingPanel; viewport: WorkspaceViewport }) {
+/** The four-square Arrange menu. Form cards snap over the desk; workspace cards dock into it. */
+export function CardPlacementMenu({ title, current, onChoose, labels, triggerClass = 'floating-drawer-dock' }: {
+  title: string; current?: Choice; onChoose: (choice: Choice) => void; labels?: Partial<Record<Choice, string>>; triggerClass?: string;
+}) {
+  const labelFor = (choice: Choice) => labels?.[choice] ?? defaultLabel(choice);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const items = useRef(new Map<Choice, HTMLButtonElement>());
-  const current = panel.placement;
 
   const close = (restoreFocus: boolean) => {
     if (restoreFocus) trigger.current?.focus();
@@ -47,9 +47,7 @@ export function CardPlacementMenu({ panel, viewport }: { panel: FloatingPanel; v
   }, [open]);
 
   const choose = (choice: Choice) => {
-    const store = useStore.getState();
-    if (choice === 'side-by-side') store.arrangeFloatingPanels(viewport);
-    else store.placeFloatingPanel(panel.id, choice, viewport);
+    onChoose(choice);
     close(true);
   };
 
@@ -74,8 +72,8 @@ export function CardPlacementMenu({ panel, viewport }: { panel: FloatingPanel; v
   };
 
   return <div ref={root} className="card-placement">
-    <button ref={trigger} type="button" className="floating-drawer-dock card-placement-trigger"
-      aria-label={`Arrange ${panel.title}`} title="Arrange card" aria-haspopup="menu" aria-expanded={open}
+    <button ref={trigger} type="button" className={`${triggerClass} card-placement-trigger`}
+      aria-label={`Arrange ${title}`} title="Arrange card" aria-haspopup="menu" aria-expanded={open}
       onClick={() => setOpen(value => !value)}><Icon.TileGrid /></button>
     {open && <div className="card-placement-menu" role="menu" aria-label="Card placement" onKeyDown={onMenuKeyDown}>
       {GROUPS.map(group => <div key={group.label} className="card-placement-group" role="group" aria-label={group.label}>

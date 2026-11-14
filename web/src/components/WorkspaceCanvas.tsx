@@ -36,6 +36,36 @@ import { useContextMenu, type ContextAction } from './ContextMenu';
 import { ResizeHandles } from './ResizeHandles';
 import { closeConversation, useConversationView } from '../conversationView';
 import { QuickConversation, type ConversationPlacement } from './QuickConversation';
+import { create } from 'zustand';
+import { GAP, dropTarget, previewRect, returnTarget, sharesRow, sideBySide, type DockTarget, type DropScene, type Rect } from '../dockLayout';
+import { CardPlacementMenu, type PlacementChoice } from './CardPlacementMenu';
+
+/** The landing outline shown while a card is dragged over a dock zone. */
+const useDockPreview = create<{ rect: Rect | null }>(() => ({ rect: null }));
+
+function DockPreview() {
+  const rect = useDockPreview((s) => s.rect);
+  return rect ? createPortal(<div className="dock-preview" aria-hidden="true" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />, document.body) : null;
+}
+
+const rectOf = (element: Element): Rect => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
+
+/** Live rects of the docked cards. Null when docking does not apply (an expanded card, writing focus). */
+function readDockScene(excludeId: string): DropScene | null {
+  const s = useStore.getState();
+  if (s.panes.some((pane) => pane.sizeMode === 'maximized') || useWritingView.getState().focusPaneId) return null;
+  const canvas = document.querySelector('.canvas');
+  const main = document.querySelector<HTMLElement>('.region-main');
+  if (!canvas || !main || main.hidden) return null;
+  const docked = s.panes.filter((pane) => pane.id !== excludeId && pane.sizeMode === 'normal' && !pane.floating && !pane.sessionOnly).flatMap((pane) => {
+    const element = document.getElementById(`workspace-${pane.id}`);
+    if (!element?.getClientRects().length || !canvas.contains(element) || element.closest('.document-tiles')) return [];
+    return [{ id: pane.id, region: pane.region, sized: Boolean(pane.size), rect: rectOf(element) }];
+  });
+  return { docked, main: rectOf(main), canvas: rectOf(canvas), rightEmpty: !docked.some((card) => card.region === 'right') };
+}
+
+const PANE_PLACEMENT_LABELS: Partial<Record<PlacementChoice, string>> = { top: 'Full width', bottom: 'Bottom row', fill: 'Expand' };
 
 /**
  * The Workspace Canvas. Panes are views, not agents (§34.3): the same shell
@@ -110,13 +140,52 @@ function PaneFrame({ pane, tiled, viewport, onFloat, transition, conversation = 
     if (minimized) onFloat();
     useStore.getState().floatPane(pane.id, bounds);
   };
-  const onMoveDrag = useDrag(move);
+  const dropAt = useRef<DockTarget | null>(null);
+  const onMoveDrag = useDrag((dx, dy, event) => {
+    move(dx, dy);
+    const scene = readDockScene(pane.id);
+    const box = ref.current?.getBoundingClientRect();
+    const target = scene && box ? dropTarget({ x: event.clientX, y: event.clientY }, { width: box.width, height: box.height }, scene) : null;
+    dropAt.current = target;
+    useDockPreview.setState({ rect: target && scene ? previewRect(target, scene) : null });
+  }, (point) => {
+    const target = dropAt.current;
+    dropAt.current = null;
+    useDockPreview.setState({ rect: null });
+    if (point && target) useStore.getState().dockPane(pane.id, target);
+  });
 
   // Expand/restore stays usable from the keyboard: Enter or Space on the
   // header toggle behaves like a click, and the control announces its state.
   const toggleMaximized = () => setPaneSize(pane.id, maximized ? 'normal' : 'maximized');
   const toggleParked = () => transition(() => setPaneSize(pane.id, minimized ? 'normal' : 'minimized'), `${pane.title} ${minimized ? 'returned to workspace' : 'moved to Tools'}.`);
-  const returnToLayout = () => useStore.getState().returnPaneToLayout(pane.id);
+  /** Dock where the card sits now, at its current shape; falls back to its old slot when docking does not apply. */
+  const returnToLayout = () => {
+    const scene = pane.region === 'main' ? readDockScene(pane.id) : null;
+    if (!scene || !ref.current) { useStore.getState().returnPaneToLayout(pane.id); return; }
+    useStore.getState().dockPane(pane.id, returnTarget(rectOf(ref.current), scene.docked.filter((card) => card.region === 'main'), scene.main));
+  };
+  const arrange = (choice: PlacementChoice) => {
+    if (choice === 'fill') { setPaneSize(pane.id, 'maximized'); return; }
+    const scene = readDockScene(pane.id);
+    if (!scene) return;
+    const store = useStore.getState();
+    const height = Math.max(200, Math.round(ref.current?.getBoundingClientRect().height ?? 480));
+    const row = store.panes.filter((item) => scene.docked.some((card) => card.id === item.id && card.region === 'main'));
+    if (choice === 'left' || choice === 'right') {
+      const width = Math.max(320, Math.floor((scene.main.width - GAP) / 2));
+      store.dockPane(pane.id, choice === 'left'
+        ? { region: 'main', anchorId: row[0]?.id ?? null, side: 'before', size: { width, height } }
+        : { region: 'main', anchorId: row.at(-1)?.id ?? null, side: 'after', size: { width, height } });
+    } else if (choice === 'top') store.dockPane(pane.id, { region: 'main', anchorId: row[0]?.id ?? null, side: 'before' });
+    else if (choice === 'bottom') store.dockPane(pane.id, { region: 'bottom', anchorId: null, side: 'after' });
+    else {
+      if (pane.floating || pane.region !== 'main') store.dockPane(pane.id, { region: 'main', anchorId: row.at(-1)?.id ?? null, side: 'after', size: pane.size });
+      const heights = new Map(scene.docked.filter((card) => card.region === 'main').map((card) => [card.id, Math.round(card.rect.height)]));
+      heights.set(pane.id, height);
+      useStore.setState({ panes: sideBySide(useStore.getState().panes, scene.main.width, heights) });
+    }
+  };
   const focusWriting = () => useWritingView.getState().focus(pane.id);
   const closeView = () => closePane(pane.id);
   const actions: ContextAction[] = [
@@ -158,6 +227,7 @@ function PaneFrame({ pane, tiled, viewport, onFloat, transition, conversation = 
           onClick={focusWriting}><Icon.Expand size={13} /> Focus</button>}
         {isManuscript && !minimized && <span className="pane-drag-space" aria-hidden="true" onPointerDown={onMoveDrag} />}
         <span className="pane-tools">
+          {!minimized && !maximized && focusPaneId !== pane.id && <CardPlacementMenu title={pane.title} onChoose={arrange} labels={PANE_PLACEMENT_LABELS} triggerClass="pane-arrange" />}
           <button className="pane-more" {...menu.trigger(pane.title, actions)}><Icon.Dots size={14} /><span>More</span></button>
           {pane.floating && !minimized && <button title="Return to layout" onClick={returnToLayout}><Icon.Layers size={16} /></button>}
           <button title={minimized ? `Restore ${pane.title} to workspace` : 'Minimize'} onClick={toggleParked}>
@@ -184,7 +254,7 @@ function PaneFrame({ pane, tiled, viewport, onFloat, transition, conversation = 
 /** Keep each portal target stable while moving its DOM host between regions.
  * Moving the existing host preserves React state; a new portal target would
  * remount the tool and discard unsent questions or other local form state. */
-function PaneMount({ pane, target, hidden, focused, order, panelMode, viewport, tiled, onFloat, transition, conversation = false }: { pane: Pane; target: RefObject<HTMLDivElement>; hidden: boolean; focused: boolean; order: number; panelMode?: DrawerMode; viewport: WorkspaceViewport; tiled: boolean; onFloat: () => void; transition: WorkspaceTransition; conversation?: boolean }) {
+function PaneMount({ pane, target, hidden, focused, order, panelMode, viewport, tiled, onFloat, transition, conversation = false, shareRow = false }: { shareRow?: boolean; pane: Pane; target: RefObject<HTMLDivElement>; hidden: boolean; focused: boolean; order: number; panelMode?: DrawerMode; viewport: WorkspaceViewport; tiled: boolean; onFloat: () => void; transition: WorkspaceTransition; conversation?: boolean }) {
   const [host] = useState(() => document.createElement('div'));
   const wasFocused = useRef(false);
   const movedFocus = useRef<HTMLElement | null>(null);
@@ -214,7 +284,7 @@ function PaneMount({ pane, target, hidden, focused, order, panelMode, viewport, 
     const size = floating ?? (pane.sizeMode === 'normal' && !tiled && !conversation ? pane.size : undefined);
     host.style.width = size ? `${size.width}px` : '';
     host.style.height = size ? `${size.height}px` : '';
-    host.style.flex = size ? '0 0 auto' : '';
+    host.style.flex = size ? '0 0 auto' : shareRow && !floating ? '1 1 320px' : '';
     host.style.left = floating ? `${floating.x}px` : '';
     host.style.top = floating ? `${floating.y}px` : '';
     host.style.zIndex = floating ? String(pane.floating!.layer) : '';
@@ -223,7 +293,7 @@ function PaneMount({ pane, target, hidden, focused, order, panelMode, viewport, 
     else if (movedFocus.current?.getClientRects().length) movedFocus.current.focus({ preventScroll: true });
     movedFocus.current = null;
     wasFocused.current = focused;
-  }, [host, target, order, hidden, pane.id, pane.title, pane.size, pane.sizeMode, pane.floating, focused, panelMode, viewport, tiled, conversation]);
+  }, [host, target, order, hidden, pane.id, pane.title, pane.size, pane.sizeMode, pane.floating, focused, panelMode, viewport, tiled, conversation, shareRow]);
   return createPortal(<PaneFrame pane={pane} tiled={tiled} viewport={viewport} onFloat={onFloat} transition={transition} conversation={conversation} />, host);
 }
 
@@ -411,6 +481,7 @@ export function WorkspaceCanvas() {
   }, `Desk restored: ${desk.name}.`);
 
   const maximized = panes.find((p) => p.sizeMode === 'maximized' && p.id !== conversationPane?.id);
+  const sharing = sharesRow(panes);
   const active = panes.filter((pane) => !pane.sessionOnly && pane.sizeMode !== 'minimized' && !pane.floating && pane.id !== conversationPane?.id);
   const isTiled = (pane: Pane) => layout !== 'workspace' && pane.binding?.type === 'document' && pane.sizeMode === 'normal' && !pane.floating && pane.id !== focusPaneId;
   const rw = active.some((pane) => pane.region === 'right' && !isTiled(pane)) ? rightWidth : 0;
@@ -475,7 +546,8 @@ export function WorkspaceCanvas() {
         try { localStorage.setItem(drawerKey, mode); } catch { /* Keep session preference. */ }
       }} />
     <QuickConversation pane={conversationPane} contentRef={conversationRef} onPlace={placeConversation} />
-    {panes.map((pane, order) => <PaneMount key={pane.id} pane={pane} order={order} viewport={{ ...viewport, gutter: recallGutter(workbench, viewport.width) }} focused={pane.id === focusPaneId}
+    <DockPreview />
+    {panes.map((pane, order) => <PaneMount key={pane.id} pane={pane} order={order} shareRow={sharing.has(pane.id)} viewport={{ ...viewport, gutter: recallGutter(workbench, viewport.width) }} focused={pane.id === focusPaneId}
       conversation={pane.id === conversationPane?.id}
       transition={transition} tiled={isTiled(pane)} onFloat={() => setDrawerOpen(false)}
       panelMode={!consultation && pane.id !== conversationPane?.id && pane.sizeMode === 'minimized' && pane.id !== focusPaneId ? drawerMode : undefined}
