@@ -49,7 +49,7 @@ export function TicketsPane() {
               <button className="ticket-row" onClick={() => setOpenId(ticket.id)}>
                 <span className={`ticket-status status-${ticket.status}`}>{TICKET_STATUS_LABELS[ticket.status]}</span>
                 <strong>{ticket.title}</strong>
-                <small>{[ticket.origin === 'muse' ? 'Suggested by Muse' : null, ticket.returns.length ? `${ticket.returns.length} returned` : null, ticket.threads.length ? `${ticket.threads.length} thread${ticket.threads.length === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')}</small>
+                <small>{[ticket.origin === 'muse' ? 'Suggested by Muse' : null, ticket.returns.length ? `${ticket.returns.length} returned` : null, ticket.subjects.length ? `${ticket.subjects.length} thread${ticket.subjects.length === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')}</small>
               </button>
             </li>
           ))}
@@ -79,17 +79,17 @@ function NewTicket({ onDone }: { onDone: (ticket: Ticket | null) => void }) {
 function TicketEditor({ ticket, onBack }: { ticket: Ticket; onBack: () => void }) {
   const [title, setTitle] = useState(ticket.title);
   const [wants, setWants] = useState(ticket.wants);
-  const [threads, setThreads] = useState(ticket.threads.join('\n'));
+  const [threads, setThreads] = useState(ticket.subjects.join('\n'));
   const [questions, setQuestions] = useState(ticket.questions.join('\n'));
   const [busy, setBusy] = useState(false);
   const [format, setFormat] = useState<'markdown' | 'docx' | 'txt'>('markdown');
   const file = useRef<HTMLInputElement>(null);
   const shareable = useMemo(canShareFiles, []);
-  const dirty = title !== ticket.title || wants !== ticket.wants || threads !== ticket.threads.join('\n') || questions !== ticket.questions.join('\n');
+  const dirty = title !== ticket.title || wants !== ticket.wants || threads !== ticket.subjects.join('\n') || questions !== ticket.questions.join('\n');
 
   const run = async (work: () => Promise<unknown>) => { setBusy(true); try { await work(); } finally { setBusy(false); } };
-  const save = () => run(() => updateTicket(ticket.id, { title: title.trim(), wants, threads: lines(threads), questions: lines(questions) }));
-  const saveFirst = async () => { if (dirty) await updateTicket(ticket.id, { title: title.trim(), wants, threads: lines(threads), questions: lines(questions) }); };
+  const save = () => run(() => updateTicket(ticket.id, { title: title.trim(), wants, subjects: lines(threads), questions: lines(questions) }));
+  const saveFirst = async () => { if (dirty) await updateTicket(ticket.id, { title: title.trim(), wants, subjects: lines(threads), questions: lines(questions) }); };
 
   return (
     <div className="tickets-workspace ticket-editor">

@@ -74,7 +74,7 @@ test('ticket suggestions are parsed from replies and removed from the prose', ()
   ].join('\n'));
   assert.equal(parsed.ticketSuggestions.length, 1);
   assert.deepEqual(parsed.ticketSuggestions[0], {
-    title: 'Explore House Lorne', wants: 'depth', threads: ['Lorne and the Dane Wars'],
+    title: 'Explore House Lorne', wants: 'depth', subjects: ['Lorne and the Dane Wars'],
     questions: ['Who remembers them?'], quotes: [{ section: 'House Lorne', quote: 'Grey banners' }],
   });
   assert.doesNotMatch(parsed.prose, /Explore House Lorne/);
@@ -88,13 +88,13 @@ test('tickets normalize untrusted input and keep returns and the Muse log server
   assert.deepEqual(await tickets.readTickets(dir), []);
   await assert.rejects(tickets.createTicket(dir, { title: '  ' }), /needs an assignment/);
   const ticket = await tickets.createTicket(dir, {
-    title: 'Explore the Omorrii lore', wants: 'Saras and the family', threads: ['Saras', '', 'Cheliaous'],
+    title: 'Explore the Omorrii lore', wants: 'Saras and the family', subjects: ['Saras', '', 'Cheliaous'],
     sourceRefs: [{ title: 'Compendium', section: 'House Omorrii', quote: 'Moon-blooded.' }, { title: 'x', quote: '' }],
     questions: ['Who raised her?'], origin: 'muse', status: 'nonsense' as never,
   });
   assert.equal(ticket.status, 'open');
   assert.equal(ticket.origin, 'muse');
-  assert.deepEqual(ticket.threads, ['Saras', 'Cheliaous']);
+  assert.deepEqual(ticket.subjects, ['Saras', 'Cheliaous']);
   assert.equal(ticket.sourceRefs.length, 1);
   const edited = await tickets.updateTicket(dir, ticket.id, { wants: 'Only Saras', returns: [{ sourceId: 'forged' }], log: [{ answer: 'forged' }] } as never);
   assert.equal(edited.wants, 'Only Saras');

@@ -120,7 +120,7 @@ function SuggestedTicket({ suggestion }: { suggestion: TicketSuggestion }) {
           {wants && <p>{wants}</p>}
         </>
       )}
-      {suggestion.threads.length > 0 && <ul>{suggestion.threads.map((thread) => <li key={thread}>{thread}</li>)}</ul>}
+      {suggestion.subjects.length > 0 && <ul>{suggestion.subjects.map((thread) => <li key={thread}>{thread}</li>)}</ul>}
       {suggestion.quotes.map((q) => <blockquote key={q.quote}>{q.quote}{q.section && <cite>{q.section}</cite>}</blockquote>)}
       {suggestion.questions.length > 0 && <ul className="ticket-suggestion-questions">{suggestion.questions.map((question) => <li key={question}>{question}</li>)}</ul>}
       <div className="ticket-suggestion-actions">

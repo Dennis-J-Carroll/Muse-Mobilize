@@ -57,7 +57,7 @@ export function suggestionDraft(suggestion: TicketSuggestion, source?: { id: str
   return {
     title: suggestion.title,
     wants: suggestion.wants,
-    threads: suggestion.threads,
+    subjects: suggestion.subjects,
     questions: suggestion.questions,
     sourceRefs: suggestion.quotes.map((q) => ({ ...(source ? { sourceId: source.id } : {}), title: source?.title ?? 'Source', ...(q.section ? { section: q.section } : {}), quote: q.quote })),
     origin: 'muse',

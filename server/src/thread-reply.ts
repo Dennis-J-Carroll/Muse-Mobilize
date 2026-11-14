@@ -1,3 +1,4 @@
+import { readSource, readSourceText } from './sources.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ConnectionTarget } from '../../shared/connections.js';
@@ -80,6 +81,10 @@ export async function cardSnapshot(dir: string, target: ConnectionTarget, agent?
     case 'theme': { const item = (await readScenes(dir)).themes.find((x) => x.id === target.id); return item ? { label: item.name, body: dump(item) } : gone(target); }
     case 'reference': { const item = (await readReferences(dir)).items.find((x) => x.id === target.id); return item ? { label: item.title, body: dump(item) } : gone(target); }
     case 'goal': { const item = (await readGoals(dir)).milestones.find((x) => x.id === target.id); return item ? { label: item.title, body: dump(item) } : gone(target); }
+    case 'source': {
+      const item = await readSource(dir, target.id).catch(() => null);
+      return item ? { label: item.title, body: (await readSourceText(dir, target.id).catch(() => '')).slice(0, SNAPSHOT_MAX) } : gone(target);
+    }
     case 'document': {
       const manifest = JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8')) as ProjectManifest;
       const doc = manifest.documents.find((x) => x.id === target.id);
@@ -90,7 +95,7 @@ export async function cardSnapshot(dir: string, target: ConnectionTarget, agent?
 }
 
 const CONNECTION_LIMIT = 12;
-const KIND_NAME: Record<ConnectionTarget['kind'], string> = { document: 'document', canon: 'story card', plot: 'plot beat', scene: 'scene', theme: 'theme', reference: 'reference', goal: 'goal' };
+const KIND_NAME: Record<ConnectionTarget['kind'], string> = { document: 'document', canon: 'story card', plot: 'plot beat', scene: 'scene', theme: 'theme', reference: 'reference', goal: 'goal', source: 'source' };
 
 const LINK_EXCERPTS = 3;
 const EXCERPT_CHARS = 800;
