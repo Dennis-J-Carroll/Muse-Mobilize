@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ThreadButton } from '../components/ThreadButton';
 import { useStore } from '../store';
 import { api } from '../api';
 import { openConversation } from '../conversationView';
@@ -269,6 +270,7 @@ export function SourcesPane() {
             <button className="btn ask-about-source" onClick={() => askAboutSource({ id: source.id, title: source.title })}
               title="Attach this whole document to the Muse conversation">Ask Muse about this source</button>
           )}
+          {source && <ThreadButton target={{ kind: 'source', id: source.id }} />}
         </header>
         <SourcePreview sourceId={preview.sourceId} highlight={preview.highlight} />
         {source?.extractionStatus === 'failed' && null}

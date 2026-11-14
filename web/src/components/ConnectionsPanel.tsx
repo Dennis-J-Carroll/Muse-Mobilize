@@ -1,5 +1,5 @@
 import { finishCharacterConsultation } from '../characterConsultation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { resolvePassageAnchor, type ConnectionStore, type ConnectionTarget, type StoryAttachment } from '../../../shared/connections';
 import { api } from '../api';
@@ -10,7 +10,8 @@ import { trapLayerTab } from '../focusLayers';
 import { revealRange } from '../panes/EditorPane';
 import { useWritingView } from '../writingView';
 import { useThreads } from '../threads';
-import { noteSummary, notesLinkingTo, notesTaggedWith, threadsForTarget } from '../threadView';
+import { noteSummary, notesLinkingTo, notesTaggedWith, onBoard, threadsForTarget } from '../threadView';
+import { useLiveTicketIds } from '../tickets';
 import { openNote } from '../openNote';
 import type { Thread } from '../../../shared/threads';
 
@@ -52,7 +53,9 @@ function ConnectionContents({ projectId }: { projectId: string }) {
     return () => { live.current = false; };
   }, [projectId, attempt]);
 
-  const threads = useThreads((s) => s.threads);
+  const everyNote = useThreads((s) => s.threads);
+  const liveTickets = useLiveTicketIds();
+  const threads = useMemo(() => onBoard(everyNote, liveTickets), [everyNote, liveTickets]);
   useEffect(() => { void useThreads.getState().ensureLoaded(); }, [projectId]);
   const records = storyRecords(state);
   const record = (target: ConnectionTarget) => records.find((item) => sameTarget(target, item.target));

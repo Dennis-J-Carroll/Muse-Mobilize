@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { TICKET_STATUSES, TICKET_STATUS_LABELS, type Ticket, type TicketStatus } from '../../../shared/tickets';
-import { attachReturn, canShareFiles, createTicket, deleteTicket, detachReturn, exportTicket, loadTickets, updateTicket, useTickets } from '../tickets';
+import { attachReturn, canShareFiles, deleteTicket, detachReturn, exportTicket, loadTickets, releaseNote, updateTicket, useTickets } from '../tickets';
+import { useThreads } from '../threads';
+import { cardLabel } from '../threadView';
+import { loadStoryRecords, storyRecords } from '../storyRecords';
+import { api } from '../api';
+import type { Thread } from '../../../shared/threads';
+import type { StoryTag } from '../../../shared/connections';
 import { workOnTicket } from '../conversationFocus';
 
 const lines = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean);
@@ -13,7 +19,9 @@ export function TicketsPane() {
   const { tickets, loading, projectId: loadedFor } = useTickets();
   const [filter, setFilter] = useState<TicketStatus | 'all'>('all');
   const [openId, setOpenId] = useState<string | null>(null);
-  const [composing, setComposing] = useState(false);
+  const notes = useThreads((s) => s.threads);
+  useEffect(() => { void useThreads.getState().ensureLoaded(); }, [projectId]);
+  const noteCount = (id: string) => notes.filter((n) => n.ticketId === id && !n.trashedAt).length;
 
   useEffect(() => { if (projectId && loadedFor !== projectId) void loadTickets(); }, [projectId, loadedFor]);
 
@@ -28,10 +36,9 @@ export function TicketsPane() {
     <div className="tickets-workspace">
       <header className="tickets-head">
         <h2>Tickets</h2>
-        <p>Assignments you take away and bring back. Muse can suggest them; only you save them.</p>
-        <button className="btn btn-primary" onClick={() => setComposing(true)}>+ New ticket</button>
+        <p>Assignments you take away and bring back. Build them on the Notes Board by bundling notes.</p>
+        <button className="btn" onClick={() => useStore.getState().openPane('threads', { title: 'Notes Board', region: 'main', focus: true })}>Open Notes Board</button>
       </header>
-      {composing && <NewTicket onDone={(ticket) => { setComposing(false); if (ticket) setOpenId(ticket.id); }} />}
       <div className="tickets-filter" role="group" aria-label="Filter tickets by status">
         <button className={filter === 'all' ? 'is-on' : ''} aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>Active</button>
         {TICKET_STATUSES.map((status) => (
@@ -41,7 +48,7 @@ export function TicketsPane() {
         ))}
       </div>
       {loading && !tickets.length ? <p className="tickets-empty">Loading…</p> : shown.length === 0 ? (
-        <p className="tickets-empty">{tickets.length ? 'No tickets here.' : 'No tickets yet. Write one yourself, or attach a source to Muse and accept one of its suggestions.'}</p>
+        <p className="tickets-empty">{tickets.length ? 'No tickets here.' : 'No tickets yet. Select notes on the Notes Board and make a ticket from them.'}</p>
       ) : (
         <ul className="tickets-list" aria-label="Tickets">
           {shown.map((ticket) => (
@@ -49,30 +56,13 @@ export function TicketsPane() {
               <button className="ticket-row" onClick={() => setOpenId(ticket.id)}>
                 <span className={`ticket-status status-${ticket.status}`}>{TICKET_STATUS_LABELS[ticket.status]}</span>
                 <strong>{ticket.title}</strong>
-                <small>{[ticket.origin === 'muse' ? 'Suggested by Muse' : null, ticket.returns.length ? `${ticket.returns.length} returned` : null, ticket.subjects.length ? `${ticket.subjects.length} thread${ticket.subjects.length === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')}</small>
+                <small>{[ticket.origin === 'muse' ? 'Suggested by Muse' : null, noteCount(ticket.id) ? `${noteCount(ticket.id)} note${noteCount(ticket.id) === 1 ? '' : 's'}` : null, ticket.returns.length ? `${ticket.returns.length} returned` : null, ticket.subjects.length ? `${ticket.subjects.length} thread${ticket.subjects.length === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')}</small>
               </button>
             </li>
           ))}
         </ul>
       )}
     </div>
-  );
-}
-
-function NewTicket({ onDone }: { onDone: (ticket: Ticket | null) => void }) {
-  const [title, setTitle] = useState('');
-  const [busy, setBusy] = useState(false);
-  return (
-    <form className="ticket-new" onSubmit={async (event) => {
-      event.preventDefault();
-      if (!title.trim()) return;
-      setBusy(true);
-      onDone(await createTicket({ title: title.trim(), origin: 'writer' }));
-    }}>
-      <label>Assignment<input autoFocus value={title} maxLength={200} placeholder="Explore the Omorrii lore and Saras’s connection to it" onChange={(e) => setTitle(e.target.value)} /></label>
-      <button className="btn btn-primary" disabled={busy || !title.trim()}>Create</button>
-      <button type="button" className="btn" disabled={busy} onClick={() => onDone(null)}>Cancel</button>
-    </form>
   );
 }
 
@@ -85,6 +75,8 @@ function TicketEditor({ ticket, onBack }: { ticket: Ticket; onBack: () => void }
   const [format, setFormat] = useState<'markdown' | 'docx' | 'txt'>('markdown');
   const file = useRef<HTMLInputElement>(null);
   const shareable = useMemo(canShareFiles, []);
+  const allNotes = useThreads((s) => s.threads);
+  const heldNotes = useMemo(() => allNotes.filter((n) => n.ticketId === ticket.id && !n.trashedAt), [allNotes, ticket.id]);
   const dirty = title !== ticket.title || wants !== ticket.wants || threads !== ticket.subjects.join('\n') || questions !== ticket.questions.join('\n');
 
   const run = async (work: () => Promise<unknown>) => { setBusy(true); try { await work(); } finally { setBusy(false); } };
@@ -108,6 +100,8 @@ function TicketEditor({ ticket, onBack }: { ticket: Ticket; onBack: () => void }
           <button className="btn" onClick={() => void run(async () => { await saveFirst(); workOnTicket({ id: ticket.id, title: title.trim() || ticket.title }); })}>Work on with Muse</button>
         </div>
       </fieldset>
+
+      <TicketNotes ticket={ticket} busy={busy} run={run} />
 
       {ticket.sourceRefs.length > 0 && <section className="ticket-section" aria-label="From the source">
         <h3>From the source</h3>
@@ -151,10 +145,51 @@ function TicketEditor({ ticket, onBack }: { ticket: Ticket; onBack: () => void }
           {TICKET_STATUSES.map((status) => <option key={status} value={status}>{TICKET_STATUS_LABELS[status]}</option>)}
         </select></label>
         <button className="linkish ticket-delete" disabled={busy} onClick={() => {
-          if (!window.confirm(`Delete the ticket “${ticket.title}”? Returned files stay in Sources.`)) return;
+          const held = heldNotes.length;
+          if (!window.confirm(`Delete the ticket “${ticket.title}”?${held ? ` Its ${held === 1 ? 'note goes' : `${held} notes go`} to the Notes Board trash.` : ''} Returned files stay in Sources.`)) return;
           void run(async () => { await deleteTicket(ticket.id); onBack(); });
         }}>Delete ticket…</button>
       </footer>
     </div>
+  );
+}
+
+/** The notes this ticket holds. Read-only; while the ticket is Open each can go back to the Board. */
+function TicketNotes({ ticket, busy, run }: { ticket: Ticket; busy: boolean; run: (work: () => Promise<unknown>) => Promise<void> }) {
+  const projectId = useStore((s) => s.project?.id);
+  const all = useThreads((s) => s.threads);
+  const held = useMemo(() => all.filter((n) => n.ticketId === ticket.id && !n.trashedAt).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)), [all, ticket.id]);
+  const [tags, setTags] = useState<StoryTag[]>([]);
+  const [recordsReady, setRecordsReady] = useState(false);
+  useEffect(() => { void loadStoryRecords().then(() => setRecordsReady(true)); }, [projectId]);
+  useEffect(() => {
+    if (!projectId) return;
+    let live = true;
+    void api.connections(projectId).then((r) => { if (live) setTags(r.connections.tags); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [projectId]);
+  const records = recordsReady ? storyRecords() : [];
+  const tagName = (id: string) => tags.find((tag) => tag.id === id)?.label;
+  const combined = [...new Set(held.flatMap((n) => n.tagIds ?? []))].flatMap((id) => tagName(id) ?? []);
+  const label = (note: Thread) => (recordsReady ? cardLabel(records, note.target)?.label : undefined) ?? '…';
+  return (
+    <section className="ticket-section ticket-notes" aria-label="Notes in this ticket">
+      <h3>Notes ({held.length})</h3>
+      {combined.length > 0 && <p className="board-chips">{combined.map((tag) => <span key={tag}>#{tag}</span>)}</p>}
+      {held.length === 0 ? <p>No notes yet. Select notes on the Notes Board and add them to this ticket.</p> : (
+        <ul className="ticket-note-list">
+          {held.map((note) => (
+            <li key={note.id} className="board-note">
+              <header><b>{label(note)}</b></header>
+              {note.anchor && <blockquote className="thread-quote">{note.anchor.quote}</blockquote>}
+              <ul className="board-messages">{note.messages.filter((m) => m.state !== 'failed').map((m) => <li key={m.id} className={`board-message ${m.author.kind === 'user' ? 'is-user' : 'is-muse'}`}><b>{m.author.kind === 'user' ? 'You' : 'Muse'}</b><p>{m.text}</p></li>)}</ul>
+              {(note.tagIds ?? []).length > 0 && <div className="board-chips">{(note.tagIds ?? []).map((id) => <span key={id}>#{tagName(id) ?? 'Missing tag'}</span>)}</div>}
+              {ticket.status === 'open' && <footer><button type="button" className="linkish" disabled={busy} onClick={() => void run(() => releaseNote(ticket.id, note.id))}>Back to Board</button></footer>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {held.length > 0 && ticket.status !== 'open' && <p className="ticket-notes-locked">This ticket has gone out, so its notes stay with it.</p>}
+    </section>
   );
 }
