@@ -8,7 +8,8 @@ import { ReplyPlacement } from '../components/ReplyPlacement';
 import { openConversation } from '../conversationView';
 import { CARD_EXCERPT_MAX, useCardDiscussion } from '../cardDiscussion';
 import { askFocus, detachSource, detachTicket, RIPE_THREADS_QUESTION, TICKET_QUESTION, useConversationFocus } from '../conversationFocus';
-import { createTicket, suggestionDraft } from '../tickets';
+import { runSourceId, suggestionNoteText } from '../ticketNotes';
+import { useThreads } from '../threads';
 import type { TicketSuggestion } from '../../../shared/tickets';
 import type { SettingsView } from '../types';
 
@@ -86,25 +87,26 @@ function RunView({ run }: { run: AgentRun }) {
       {run.patches.map((p) => (
         <PatchCard key={p.id} patch={p} agentId={run.agentId} />
       ))}
-      {run.ticketSuggestions?.map((suggestion, index) => <SuggestedTicket key={`${run.runId}-${index}`} suggestion={suggestion} />)}
+      {run.ticketSuggestions?.map((suggestion, index) => <SuggestedTicket key={`${run.runId}-${index}`} suggestion={suggestion} sourceId={runSourceId(run)} />)}
       {!run.error && run.text && <><CopyReply text={run.text} /><ReplyPlacement text={run.text} /><ShareAdvice run={run} /></>}
       {run.contextReceipt && <details className="share-advice"><summary>Context receipt</summary><p>Policy revision: {run.contextReceipt.policyRevision}</p><p>{run.contextReceipt.records.map((r) => `${r.kind}: ${r.id}${r.trimmed ? ' (trimmed)' : ''}`).join(' · ') || 'No saved records sent'}</p>{run.contextReceipt.sharedExcerpt && <p>Writer shared an excerpt for this run.</p>}</details>}
     </div>
   );
 }
 
-/** Muse proposes; nothing is saved until the writer accepts (optionally after editing) or dismisses. */
-function SuggestedTicket({ suggestion }: { suggestion: TicketSuggestion }) {
-  const source = useConversationFocus((s) => s.source);
+/** Muse proposes; nothing is saved until the writer adds it to the Notes Board, where tickets are built from notes. */
+function SuggestedTicket({ suggestion, sourceId }: { suggestion: TicketSuggestion; sourceId: string | null }) {
+  const sourceExists = useStore((s) => Boolean(sourceId && s.sources?.some((item) => item.id === sourceId)));
   const [state, setState] = useState<'shown' | 'editing' | 'saving' | 'accepted' | 'dismissed'>('shown');
   const [title, setTitle] = useState(suggestion.title);
   const [wants, setWants] = useState(suggestion.wants);
   if (state === 'dismissed') return null;
-  if (state === 'accepted') return <p className="ticket-suggestion-done" role="status">Ticket saved: {title}. Find it in Tickets.</p>;
+  if (state === 'accepted') return <p className="ticket-suggestion-done" role="status">Added to the Notes Board: {title}.</p>;
   const accept = async () => {
+    if (!sourceId) return;
     setState('saving');
-    const ticket = await createTicket({ ...suggestionDraft(suggestion, source), title: title.trim() || suggestion.title, wants });
-    setState(ticket ? 'accepted' : 'shown');
+    const note = await useThreads.getState().create({ kind: 'source', id: sourceId }, suggestionNoteText({ ...suggestion, title: title.trim() || suggestion.title, wants }));
+    setState(note ? 'accepted' : 'shown');
   };
   return (
     <section className="ticket-suggestion" aria-label={`Suggested ticket: ${suggestion.title}`}>
@@ -120,11 +122,13 @@ function SuggestedTicket({ suggestion }: { suggestion: TicketSuggestion }) {
           {wants && <p>{wants}</p>}
         </>
       )}
-      {suggestion.subjects.length > 0 && <ul>{suggestion.subjects.map((thread) => <li key={thread}>{thread}</li>)}</ul>}
+      {suggestion.subjects.length > 0 && <ul>{suggestion.subjects.map((subject) => <li key={subject}>{subject}</li>)}</ul>}
       {suggestion.quotes.map((q) => <blockquote key={q.quote}>{q.quote}{q.section && <cite>{q.section}</cite>}</blockquote>)}
       {suggestion.questions.length > 0 && <ul className="ticket-suggestion-questions">{suggestion.questions.map((question) => <li key={question}>{question}</li>)}</ul>}
       <div className="ticket-suggestion-actions">
-        <button className="btn btn-primary" disabled={state === 'saving' || !title.trim()} onClick={() => void accept()}>{state === 'editing' ? 'Save ticket' : 'Accept'}</button>
+        <button className="btn btn-primary" disabled={state === 'saving' || !title.trim() || !sourceExists}
+          title={sourceExists ? 'Save this as a note on the source; bundle notes into tickets on the Notes Board' : 'The source this came from is no longer in Sources'}
+          onClick={() => void accept()}>Add to Notes Board</button>
         {state !== 'editing' && <button className="btn" disabled={state === 'saving'} onClick={() => setState('editing')}>Edit</button>}
         <button className="btn" disabled={state === 'saving'} onClick={() => setState('dismissed')}>Dismiss</button>
       </div>

@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { api } from './api';
 import { useStore } from './store';
 import { useThreads } from './threads';
-import type { Ticket, TicketDraft, TicketSuggestion } from '../../shared/tickets';
+import type { Ticket, TicketDraft } from '../../shared/tickets';
 
 /** Ticket list for the open project, shared by the Tickets pane and Muse replies. */
 interface TicketState { projectId: string | null; tickets: Ticket[]; loading: boolean }
@@ -91,18 +91,6 @@ export async function releaseNote(ticketId: string, noteId: string) {
   const result = await guard(() => api.releaseTicketNote(id, ticketId, noteId));
   await useThreads.getState().refresh();
   return Boolean(result);
-}
-
-/** A Muse suggestion becomes a ticket only here, after the writer accepts it (edited or not). */
-export function suggestionDraft(suggestion: TicketSuggestion, source?: { id: string; title: string } | null): TicketDraft {
-  return {
-    title: suggestion.title,
-    wants: suggestion.wants,
-    subjects: suggestion.subjects,
-    questions: suggestion.questions,
-    sourceRefs: suggestion.quotes.map((q) => ({ ...(source ? { sourceId: source.id } : {}), title: source?.title ?? 'Source', ...(q.section ? { section: q.section } : {}), quote: q.quote })),
-    origin: 'muse',
-  };
 }
 
 function save(blob: Blob, fileName: string) {
