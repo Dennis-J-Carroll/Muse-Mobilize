@@ -417,6 +417,8 @@ export const useStore = create<State>((set, get) => ({
         canon: canon.canon, plot: plot.plot, sceneBoard: scenes.board, references: references.references, goals: goals.goals, worldMap: world.worldMap, sources: sources.sources, selection: null,
         panes: get().panes.filter((pane) => pane.binding?.type !== 'document' || opened.project.documents.some((doc) => doc.id === pane.binding?.id)),
         notice: `${direction === 'undo' ? 'Undid' : 'Redid'}: ${result.label}.`, error: null });
+      // Notes live in their own store; it imports this one, so it is loaded lazily here.
+      if (result.files.includes('threads/threads.json')) await import('./threads').then((m) => m.useThreads.getState().refresh());
       if (result.files.includes('constraints/constraints.json')) {
         const { constraints } = await api.constraints(project.id);
         if (current()) set({ constraints });

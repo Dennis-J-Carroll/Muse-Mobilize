@@ -27,10 +27,15 @@ export function openDocumentRecord(id: string) {
   if (pane && useWritingView.getState().focusPaneId) useWritingView.getState().focus(pane.id);
 }
 
-/** Opens the Sources workspace on one source; the pane listens once it has mounted. */
+/** A source asked for before the Sources pane mounted; the pane takes it on mount. */
+let pendingSourceId: string | null = null;
+export function takePendingSource(): string | null { const id = pendingSourceId; pendingSourceId = null; return id; }
+
+/** Opens the Sources workspace on one source: a mounted pane hears the event, a new one takes the pending id. */
 export function openSourceRecord(id: string) {
+  pendingSourceId = id;
   useStore.getState().openPane('sources', { title: 'Sources', region: 'main', focus: true });
-  setTimeout(() => window.dispatchEvent(new CustomEvent('muse:open-source', { detail: { sourceId: id } })), 60);
+  window.dispatchEvent(new CustomEvent('muse:open-source', { detail: { sourceId: id } }));
 }
 
 /** Shared identities, not copied forms: lookup always opens the existing editor. */

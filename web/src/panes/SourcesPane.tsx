@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ThreadButton } from '../components/ThreadButton';
+import { takePendingSource } from '../storyRecords';
 import { useStore } from '../store';
 import { api } from '../api';
 import { openConversation } from '../conversationView';
@@ -227,7 +228,7 @@ export function SourcesPane() {
   const searchSources = useStore((s) => s.searchSources);
   const [query, setQuery] = useState('');
   const [classificationFilter, setClassificationFilter] = useState<SourceClassification | 'all'>('all');
-  const [preview, setPreview] = useState<{ sourceId: string; highlight?: string } | null>(null);
+  const [preview, setPreview] = useState<{ sourceId: string; highlight?: string } | null>(() => { const id = takePendingSource(); return id ? { sourceId: id } : null; });
 
   useEffect(() => { void loadSources(); }, [loadSources]);
 
@@ -235,7 +236,7 @@ export function SourcesPane() {
   useEffect(() => {
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ sourceId: string }>).detail;
-      if (detail?.sourceId) setPreview({ sourceId: detail.sourceId });
+      if (detail?.sourceId) { takePendingSource(); setPreview({ sourceId: detail.sourceId }); }
     };
     window.addEventListener('muse:open-source', open);
     return () => window.removeEventListener('muse:open-source', open);

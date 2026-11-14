@@ -87,7 +87,7 @@ function RunView({ run }: { run: AgentRun }) {
       {run.patches.map((p) => (
         <PatchCard key={p.id} patch={p} agentId={run.agentId} />
       ))}
-      {run.ticketSuggestions?.map((suggestion, index) => <SuggestedTicket key={`${run.runId}-${index}`} suggestion={suggestion} sourceId={runSourceId(run)} />)}
+      {runSourceId(run) && run.ticketSuggestions?.map((suggestion, index) => <SuggestedTicket key={`${run.runId}-${index}`} suggestion={suggestion} sourceId={runSourceId(run)} />)}
       {!run.error && run.text && <><CopyReply text={run.text} /><ReplyPlacement text={run.text} /><ShareAdvice run={run} /></>}
       {run.contextReceipt && <details className="share-advice"><summary>Context receipt</summary><p>Policy revision: {run.contextReceipt.policyRevision}</p><p>{run.contextReceipt.records.map((r) => `${r.kind}: ${r.id}${r.trimmed ? ' (trimmed)' : ''}`).join(' · ') || 'No saved records sent'}</p>{run.contextReceipt.sharedExcerpt && <p>Writer shared an excerpt for this run.</p>}</details>}
     </div>

@@ -64,6 +64,11 @@ test('source gate: Muse reads the whole source, suggests a ticket the writer acc
   await openNotesBoard(page);
   const board = page.locator('.threads-board');
   await board.getByRole('navigation', { name: 'Filter notes' }).getByRole('button', { name: 'All', exact: true }).click();
+  await board.getByRole('list', { name: 'Notes' }).locator('.board-note').filter({ hasText: 'compendium' }).getByRole('button', { name: 'Open card', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Ask Muse about this source', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Close notes', exact: true }).click();
+  await openNotesBoard(page);
+  await board.getByRole('navigation', { name: 'Filter notes' }).getByRole('button', { name: 'All', exact: true }).click();
   await board.getByRole('checkbox', { name: 'Select note on compendium' }).check();
   await board.getByRole('button', { name: 'Make ticket (1)', exact: true }).click();
   await board.getByLabel('Assignment').fill('Explore House Lorne and the fen');
@@ -103,6 +108,18 @@ test('source gate: Muse reads the whole source, suggests a ticket the writer acc
   await expect(conversation.locator('.run-text').getByText(/Muse \(mock\) on your returned file “lorne-notebook”/)).toBeVisible();
   expect(asks[2].focus).toEqual({ ticketId: saved[0].id });
   await expect.poll(async () => (await (await request.get(`/api/projects/${projectId}/tickets`)).json()).tickets[0].log.length).toBe(1);
+
+  // Ticket writes stay out of saved-change history; moving notes in or out is undoable like other note edits.
+  await page.keyboard.press('Escape');
+  await expect(conversation).toBeHidden();
+  await page.getByRole('button', { name: 'Undo saved change', exact: true }).click();
+  await expect.poll(async () => (await (await request.get(`/api/projects/${projectId}/sources`)).json()).sources.map((x: { title: string }) => x.title)).not.toContain('lorne-notebook');
+  await expect(page.getByText(/changed elsewhere/)).toHaveCount(0);
+  expect((await (await request.get(`/api/projects/${projectId}/tickets`)).json()).tickets[0].log).toHaveLength(1);
+  // Undo once more reverses the bundling itself, even after the ticket went out: the note returns to the Board.
+  await page.getByRole('button', { name: 'Undo saved change', exact: true }).click();
+  await expect(page.getByText(/changed elsewhere/)).toHaveCount(0);
+  await expect.poll(async () => (await (await request.get(`/api/projects/${projectId}/threads`)).json()).threads[0].ticketId).toBeUndefined();
 });
 
 test('tickets: notes bundle on the Board, come back while open, and go to trash with a deleted ticket', async ({ page, request, projectId }) => {
@@ -158,4 +175,15 @@ test('tickets: notes bundle on the Board, come back while open, and go to trash 
   await openNotesBoard(page);
   await board.getByRole('navigation', { name: 'Filter notes' }).getByRole('button', { name: 'Trash', exact: true }).click();
   await expect(notes).toContainText('Saras was fostered?');
+
+  // Undoing the delete brings the note back; its ticket is gone, so it is on the Board and editable again.
+  await page.getByRole('button', { name: 'Undo saved change', exact: true }).click();
+  await expect(page.getByText(/changed elsewhere/)).toHaveCount(0);
+  await expect(board.getByText('Trash is empty.')).toBeVisible();
+  await board.getByRole('navigation', { name: 'Filter notes' }).getByRole('button', { name: 'All', exact: true }).click();
+  const back = notes.locator('.board-note').filter({ hasText: 'Saras was fostered?' });
+  await back.getByRole('button', { name: 'Edit', exact: true }).click();
+  await board.getByLabel('Edit note').fill('Saras was fostered, then returned.');
+  await board.locator('.board-message.is-editing').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(notes).toContainText('Saras was fostered, then returned.');
 });
