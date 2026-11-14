@@ -65,11 +65,26 @@ test('an unsized card shares a row only while a sized card sits next to it', () 
 });
 
 test('return to layout orders by x among main cards and fits the row (screencast case)', () => {
-  const t1 = returnTarget({ x: 310, y: 130, width: 420, height: 700 }, [], main);
+  const t1 = returnTarget({ x: 310, y: 130, width: 420, height: 700 }, [], main, ['sources']);
   assert.deepEqual(t1, { region: 'main', anchorId: null, side: 'after', size: { width: 420, height: 700 } });
   const docked = [card('chapter', 'main', 0, 100, 420, 700, true)];
-  const t2 = returnTarget({ x: -200, y: 130, width: 300, height: 700 }, docked, main);
+  const t2 = returnTarget({ x: -400, y: 130, width: 300, height: 700 }, docked, main, ['chapter', 'sources']);
   assert.deepEqual(t2, { region: 'main', anchorId: 'chapter', side: 'before', size: { width: 320, height: 700 } });
+});
+
+test('a returning card that overlaps a docked card keeps its pane order (docked cards slid over)', () => {
+  // A|B docked; A floated a little, B slid to the row start under it. Centres would say "after".
+  const docked = [card('b', 'main', 0, 100, 595, 700, true)];
+  const t = returnTarget({ x: 40, y: 140, width: 595, height: 700 }, docked, main, ['a', 'b']);
+  assert.equal(t.anchorId, 'b');
+  assert.equal(t.side, 'before');
+  const later = returnTarget({ x: 40, y: 140, width: 595, height: 700 }, docked, main, ['b', 'a']);
+  assert.equal(later.side, 'after');
+});
+
+test('a lone card spanning the main area returns unsized, so it keeps filling the desk', () => {
+  const t = returnTarget({ x: 0, y: 100, width: 1190, height: 800 }, [], main, ['a']);
+  assert.equal(t.size, undefined);
 });
 
 test('side by side gives every docked main card an equal share of one row', () => {

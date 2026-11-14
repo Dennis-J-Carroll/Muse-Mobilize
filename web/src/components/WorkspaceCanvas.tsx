@@ -163,7 +163,9 @@ function PaneFrame({ pane, tiled, viewport, onFloat, transition, conversation = 
   const returnToLayout = () => {
     const scene = pane.region === 'main' ? readDockScene(pane.id) : null;
     if (!scene || !ref.current) { useStore.getState().returnPaneToLayout(pane.id); return; }
-    useStore.getState().dockPane(pane.id, returnTarget(rectOf(ref.current), scene.docked.filter((card) => card.region === 'main'), scene.main));
+    const dockedMain = scene.docked.filter((card) => card.region === 'main');
+    const order = useStore.getState().panes.filter((item) => item.id === pane.id || dockedMain.some((card) => card.id === item.id)).map((item) => item.id);
+    useStore.getState().dockPane(pane.id, returnTarget(rectOf(ref.current), dockedMain, scene.main, order));
   };
   const arrange = (choice: PlacementChoice) => {
     if (choice === 'fill') { setPaneSize(pane.id, 'maximized'); return; }
@@ -227,7 +229,7 @@ function PaneFrame({ pane, tiled, viewport, onFloat, transition, conversation = 
           onClick={focusWriting}><Icon.Expand size={13} /> Focus</button>}
         {isManuscript && !minimized && <span className="pane-drag-space" aria-hidden="true" onPointerDown={onMoveDrag} />}
         <span className="pane-tools">
-          {!minimized && !maximized && focusPaneId !== pane.id && <CardPlacementMenu title={pane.title} onChoose={arrange} labels={PANE_PLACEMENT_LABELS} triggerClass="pane-arrange" />}
+          {!minimized && !maximized && !tiled && focusPaneId !== pane.id && <CardPlacementMenu title={pane.title} onChoose={arrange} labels={PANE_PLACEMENT_LABELS} triggerClass="pane-arrange" />}
           <button className="pane-more" {...menu.trigger(pane.title, actions)}><Icon.Dots size={14} /><span>More</span></button>
           {pane.floating && !minimized && <button title="Return to layout" onClick={returnToLayout}><Icon.Layers size={16} /></button>}
           <button title={minimized ? `Restore ${pane.title} to workspace` : 'Minimize'} onClick={toggleParked}>

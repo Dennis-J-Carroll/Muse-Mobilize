@@ -50,6 +50,10 @@ shape and size permit; the four-square "Arrange" menu on every card, not just fo
 - Snapping floating cards to each other; saved Desk previews (they read live rects, so they follow).
 
 ## Builder's calls
-- Zone sizes (30%, 48px, 56px) and the 320px minimum match existing `MIN_WIDTH`.
+- Zone sizes (25% clamped to 48–140px, 56px right edge, 48px bottom edge) and the 320px minimum match existing `MIN_WIDTH`.
+- A short drag of a docked card lands on its slid-over neighbour's edge, so it snaps back (outline shown).
+- Return to layout keeps pane order when the card overlaps a docked card (neighbours slide while it floats);
+  a lone card spanning main returns unsized. Right-column and bottom cards still return to their old slot.
+- The Arrange menu is hidden in the Columns/Rows/Grid tile layouts and at 700px and below.
 - Geometry is a pure function (`web/src/dockLayout.ts`) tested with plain rects; the canvas feeds it
   DOM rects.

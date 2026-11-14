@@ -58,21 +58,44 @@ export function dropTarget(point: { x: number; y: number }, card: { width: numbe
     return size ? { region: 'main', anchorId: target.id, side, size } : null;
   }
   if (!docked.some((item) => item.region === 'main') && inside(point, main)) {
-    return { region: 'main', anchorId: null, side: 'after', size: { width: Math.min(Math.max(MIN_WIDTH, card.width), main.width), height: Math.max(MIN_HEIGHT, card.height) } };
+    const width = Math.min(Math.max(MIN_WIDTH, card.width), main.width);
+    return width >= main.width - 24 ? { region: 'main', anchorId: null, side: 'after' }
+      : { region: 'main', anchorId: null, side: 'after', size: { width, height: Math.max(MIN_HEIGHT, card.height) } };
   }
   return null;
 }
 
-/** "Return to layout": dock into main where the card sits, ordered by its x among docked main cards. */
-export function returnTarget(rect: Rect, dockedMain: DockedCard[], main: Rect): DockTarget {
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/**
+ * "Return to layout": dock into main where the card sits. Docked cards slide over while a card floats,
+ * so when it overlaps one it keeps its pane order (`order`: the card and the docked main cards, desk order); otherwise
+ * it goes by x. A lone card that spans the main area returns unsized, so it keeps filling the desk.
+ */
+export function returnTarget(rect: Rect, dockedMain: DockedCard[], main: Rect, order: string[]): DockTarget {
   const height = Math.max(MIN_HEIGHT, rect.height);
-  if (!dockedMain.length) return { region: 'main', anchorId: null, side: 'after', size: { width: Math.min(Math.max(MIN_WIDTH, rect.width), main.width), height } };
-  const centre = rect.x + rect.width / 2;
+  const width = Math.max(MIN_WIDTH, rect.width);
+  if (!dockedMain.length) {
+    return width >= main.width - 24 ? { region: 'main', anchorId: null, side: 'after' } : { region: 'main', anchorId: null, side: 'after', size: { width, height } };
+  }
   const ordered = [...dockedMain].sort((a, b) => a.rect.x - b.rect.x);
-  const next = ordered.find((card) => card.rect.x + card.rect.width / 2 > centre);
-  const anchor = next ?? ordered[ordered.length - 1];
+  let anchor: DockedCard;
+  let side: 'before' | 'after';
+  if (dockedMain.some((card) => overlaps(card.rect, rect))) {
+    const at = (id: string) => order.indexOf(id);
+    const mine = order.findIndex((id) => !dockedMain.some((card) => card.id === id));
+    const inOrder = [...dockedMain].sort((a, b) => at(a.id) - at(b.id));
+    const next = inOrder.find((card) => at(card.id) > mine);
+    anchor = next ?? inOrder[inOrder.length - 1];
+    side = next ? 'before' : 'after';
+  } else {
+    const centre = rect.x + rect.width / 2;
+    const next = ordered.find((card) => card.rect.x + card.rect.width / 2 > centre);
+    anchor = next ?? ordered[ordered.length - 1];
+    side = next ? 'before' : 'after';
+  }
   const room = rowRoom(anchor, dockedMain, main);
-  return { region: 'main', anchorId: anchor.id, side: next ? 'before' : 'after', size: { width: Math.max(MIN_WIDTH, Math.min(Math.max(MIN_WIDTH, rect.width), room)), height } };
+  return { region: 'main', anchorId: anchor.id, side, size: { width: Math.max(MIN_WIDTH, Math.min(width, room)), height } };
 }
 
 /** Move a pane next to its anchor (or to the end of the region), docked and at the target size. */

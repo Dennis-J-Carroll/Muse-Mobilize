@@ -22,12 +22,19 @@ test('Arrange docks workspace cards side by side; Return to layout keeps them th
   expect(Math.abs(left.y - right.y)).toBeLessThan(4);
   expect(left.x + left.width).toBeLessThanOrEqual(right.x);
 
-  // Float the left card by dragging it to open desk below the row, then Return: it clicks back at its shape, beside the other.
+  // A short drag snaps straight back: the right card slides under, so the drop lands on its left edge.
   const grip = await box(editor.getByRole('button', { name: /^Move / }));
   await page.mouse.move(grip.x + 20, grip.y + grip.height / 2);
   await page.mouse.down();
-  await page.mouse.move(grip.x - 300, left.y + left.height + 60, { steps: 6 });
+  await page.mouse.move(grip.x + 50, grip.y + grip.height / 2 + 30, { steps: 6 });
+  await expect(page.locator('.dock-preview')).toBeVisible();
   await page.mouse.up();
+  await expect(floating(editor)).not.toHaveClass(/is-floating/);
+  expect((await box(editor)).x + 1).toBeLessThan((await box(notes)).x);
+
+  // A keyboard nudge floats it (nudges never dock); Return puts it back on the left at its shape.
+  await editor.getByRole('button', { name: /^Move / }).focus();
+  await page.keyboard.press('ArrowRight');
   await expect(floating(editor)).toHaveClass(/is-floating/);
   await editor.getByRole('button', { name: 'Return to layout', exact: true }).click();
   await expect(floating(editor)).not.toHaveClass(/is-floating/);
@@ -80,12 +87,50 @@ test('a card dropped on the edge of a docked card docks beside it; the neighbour
   await expect(floating(notes)).toHaveClass(/is-floating/);
 });
 
-test('the Arrange menu is on workspace cards but not in writing focus', async ({ page, projectId }) => {
+test('the Arrange menu is on workspace cards but not in writing focus', async ({ page, projectId }, info) => {
   await page.setViewportSize({ width: 1500, height: 1000 });
   const editor = page.locator('.pane-editor');
   await expect(editor.getByRole('button', { name: /^Arrange / })).toBeVisible();
+  // On the narrow Muse column the whole menu stays on screen.
+  await page.locator('.pane-agent').getByRole('button', { name: /^Arrange / }).click();
+  for (const item of await page.getByRole('menu', { name: 'Card placement' }).getByRole('menuitemradio').all()) await expect(item).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('arrange-muse.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
   await page.locator('.pane-editor textarea.draft').focus();
   await page.keyboard.press('Alt+Shift+F');
   await expect(editor).toHaveClass(/is-writing-focus/);
   await expect(editor.getByRole('button', { name: /^Arrange / })).toHaveCount(0);
+});
+
+test('two floating side-by-side cards return in the video order and keep their places', async ({ page, projectId }) => {
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  const editor = page.locator('.pane-editor');
+  const notes = page.locator('.pane-notes');
+  const title = async (pane: Locator) => (await pane.getByRole('button', { name: /^Move / }).getAttribute('aria-label'))!.replace(/^Move /, '');
+  await arrange(page, editor, await title(editor), 'Left half');
+  await arrange(page, notes, await title(notes), 'Right half');
+  for (const pane of [editor, notes]) {
+    await pane.getByRole('button', { name: /^Move / }).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(floating(pane)).toHaveClass(/is-floating/);
+  }
+  await notes.getByRole('button', { name: 'Return to layout', exact: true }).click();
+  await editor.getByRole('button', { name: 'Return to layout', exact: true }).click();
+  await expect(floating(editor)).not.toHaveClass(/is-floating/);
+  const left = await box(editor);
+  const right = await box(notes);
+  expect(Math.abs(left.y - right.y)).toBeLessThan(4);
+  expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+});
+
+test('a lone card that filled the desk still fills it after Return and a wider window', async ({ page, projectId }) => {
+  await page.setViewportSize({ width: 1300, height: 900 });
+  const editor = page.locator('.pane-editor');
+  await page.locator('.pane-notes').getByRole('button', { name: 'Minimize' }).click();
+  await editor.getByRole('button', { name: /^Move / }).focus();
+  await page.keyboard.press('ArrowDown');
+  await editor.getByRole('button', { name: 'Return to layout', exact: true }).click();
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const main = (await page.locator('.region-main').boundingBox())!;
+  await expect.poll(async () => Math.round((await box(editor)).width)).toBe(Math.round(main.width));
 });
