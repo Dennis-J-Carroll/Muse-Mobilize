@@ -137,3 +137,7 @@ body:has(.app.is-workbench) .floating-panel-strip { top: auto; bottom: 64px; tra
 }
 .dock-preview { position: fixed; z-index: 9000; pointer-events: none; border: 2px solid var(--accent, #3d6b8a); border-radius: 12px; background: color-mix(in srgb, var(--accent, #3d6b8a) 14%, transparent); transition: left .08s, top .08s, width .08s, height .08s; }
 @media (prefers-reduced-motion: reduce) { .dock-preview { transition: none; } }
+
+/* The Arrange menu hangs below the header; lift the header above the card body while it is open
+   (tool toolbars like Plot's sit in their own stacking layer). */
+.pane-head:has(.card-placement-menu) { position: relative; z-index: 40; }

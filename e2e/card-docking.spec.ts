@@ -134,3 +134,17 @@ test('a lone card that filled the desk still fills it after Return and a wider w
   const main = (await page.locator('.region-main').boundingBox())!;
   await expect.poll(async () => Math.round((await box(editor)).width)).toBe(Math.round(main.width));
 });
+
+test('the Arrange menu opens above the card body (Plot Through-line toolbar)', async ({ page, projectId }) => {
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  await page.getByRole('button', { name: /^Plot Outline / }).click();
+  const plot = page.locator('.pane-plot');
+  await plot.getByRole('button', { name: 'Restore Plot Through-line to workspace', exact: true }).click();
+  await plot.getByRole('button', { name: /^Arrange / }).click();
+  const menu = page.getByRole('menu', { name: 'Card placement' });
+  for (const item of await menu.getByRole('menuitemradio').all()) {
+    const b = (await item.boundingBox())!;
+    const onTop = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[role="menuitemradio"]') !== null, [b.x + b.width / 2, b.y + b.height / 2]);
+    expect(onTop).toBe(true);
+  }
+});
