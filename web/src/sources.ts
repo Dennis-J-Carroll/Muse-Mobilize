@@ -35,6 +35,8 @@ export interface SourceSearchHit {
   snippet: string;
   location: SourceLocation;
   retrievalMethod: 'lexical';
+  /** Original-text words that matched, e.g. "Søren" for a query of "Soren". */
+  matchedTerms?: string[];
 }
 
 export interface SourceCitation {
