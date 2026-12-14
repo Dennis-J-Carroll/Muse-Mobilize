@@ -4,7 +4,6 @@ import { api } from '../api';
 import { openConversation } from '../conversationView';
 import { askAboutSource } from '../conversationFocus';
 import type { StorySource, SourceClassification, SourceAuthority, SourceSearchHit } from '../sources';
-import * as Icon from '../components/icons';
 
 /**
  * Sources (handoff Phase D): imported story material as evidence — never
@@ -25,6 +24,9 @@ const AUTHORITY_LABEL: Record<SourceAuthority, string> = {
 
 const typeLabel: Record<string, string> = { markdown: 'Markdown', text: 'Text', docx: 'Word', pdf: 'PDF' };
 
+type UploadMeta = { classification: SourceClassification; authority: SourceAuthority };
+type UploadProgress = { done: number; total: number; failed: number; running: boolean };
+
 function statusLabel(source: StorySource): string {
   switch (source.extractionStatus) {
     case 'ready': return 'Indexed';
@@ -32,6 +34,10 @@ function statusLabel(source: StorySource): string {
     case 'failed': return 'Not indexed';
     default: return 'Reading…';
   }
+}
+
+function isNotIndexed(source: StorySource): boolean {
+  return source.extractionStatus === 'failed' || source.extractionStatus === 'pending';
 }
 
 function formatDate(iso: string): string {
@@ -47,42 +53,72 @@ function locationLabel(location: SourceSearchHit['location']): string | null {
   return parts.length ? parts.join(' · ') : null;
 }
 
-function ImportControls({ onDone }: { onDone?: () => void }) {
+// The Muse agent receives passages from Sources; falls back to the first agent like before.
+function findMuseId(): string | null {
+  const { agents } = useStore.getState();
+  return (agents.find((agent) => agent.role === 'muse') ?? agents[0])?.id ?? null;
+}
+
+// One import at a time so progress can be reported; a null result counts as unreadable.
+function useSourceUpload(): { upload: (files: File[], meta: UploadMeta) => Promise<void>; progress: UploadProgress | null } {
   const importSource = useStore((s) => s.importSource);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
+  const upload = async (files: File[], meta: UploadMeta) => {
+    if (!files.length) return;
+    let failed = 0;
+    setProgress({ done: 0, total: files.length, failed, running: true });
+    for (let index = 0; index < files.length; index += 1) {
+      const source = await importSource(files[index], meta);
+      if (!source) failed += 1;
+      setProgress({ done: index + 1, total: files.length, failed, running: index + 1 < files.length });
+    }
+  };
+  return { upload, progress };
+}
+
+function ImportControls({ upload, progress, classification, setClassification, authority, setAuthority }: {
+  upload: (files: File[], meta: UploadMeta) => Promise<void>;
+  progress: UploadProgress | null;
+  classification: SourceClassification;
+  setClassification: (value: SourceClassification) => void;
+  authority: SourceAuthority;
+  setAuthority: (value: SourceAuthority) => void;
+}) {
   const busy = useStore((s) => s.sourcesBusy);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [classification, setClassification] = useState<SourceClassification>('other');
-  const [authority, setAuthority] = useState<SourceAuthority>('unknown');
-
-  const upload = async (files: FileList | null) => {
-    if (!files?.length) return;
-    for (const file of Array.from(files)) {
-      await importSource(file, { classification, authority });
-    }
-    if (fileRef.current) fileRef.current.value = '';
-    onDone?.();
-  };
+  const status = progress?.running && progress.total > 1
+    ? `Reading ${progress.done + 1} of ${progress.total}…`
+    : progress && !progress.running && progress.failed > 0
+      ? `Added ${progress.total - progress.failed} of ${progress.total}. ${progress.failed} could not be read.`
+      : null;
 
   return (
-    <div className="sources-import">
-      <input ref={fileRef} type="file" accept=".md,.markdown,.txt,.docx,.pdf" multiple hidden
-        aria-label="Choose source files" onChange={(event) => void upload(event.target.files)} />
-      <label>
-        <span>Type of material</span>
-        <select aria-label="Classification for imported sources" value={classification} onChange={(event) => setClassification(event.target.value as SourceClassification)}>
-          {CLASSIFICATIONS.map((option) => <option key={option} value={option}>{option}</option>)}
-        </select>
-      </label>
-      <label>
-        <span>Authority</span>
-        <select aria-label="Authority for imported sources" value={authority} onChange={(event) => setAuthority(event.target.value as SourceAuthority)}>
-          {AUTHORITIES.map((option) => <option key={option} value={option}>{AUTHORITY_LABEL[option]}</option>)}
-        </select>
-      </label>
-      <button className="btn btn-primary" disabled={busy} onClick={() => fileRef.current?.click()}>
-        {busy ? 'Reading…' : 'Add Sources'}
-      </button>
-    </div>
+    <>
+      <div className="sources-import">
+        <input ref={fileRef} type="file" accept=".md,.markdown,.txt,.docx,.pdf" multiple hidden
+          aria-label="Choose source files" onChange={(event) => {
+            // Copy the files before clearing the input, which empties the FileList.
+            void upload(Array.from(event.target.files ?? []), { classification, authority });
+            event.target.value = '';
+          }} />
+        <label>
+          <span>Type of material</span>
+          <select aria-label="Classification for imported sources" value={classification} onChange={(event) => setClassification(event.target.value as SourceClassification)}>
+            {CLASSIFICATIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>Authority</span>
+          <select aria-label="Authority for imported sources" value={authority} onChange={(event) => setAuthority(event.target.value as SourceAuthority)}>
+            {AUTHORITIES.map((option) => <option key={option} value={option}>{AUTHORITY_LABEL[option]}</option>)}
+          </select>
+        </label>
+        <button className="btn btn-primary" disabled={busy} onClick={() => fileRef.current?.click()}>
+          {busy ? 'Reading…' : 'Add Sources'}
+        </button>
+      </div>
+      {status && <p className="sources-progress" role="status">{status}</p>}
+    </>
   );
 }
 
@@ -128,8 +164,6 @@ function MetadataEditor({ source }: { source: StorySource }) {
 
 function SourcePreview({ sourceId, highlight }: { sourceId: string; highlight?: string }) {
   const sources = useStore((s) => s.sources);
-  const close = () => useStore.setState({ sceneFocusId: null });
-  void close;
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -152,7 +186,6 @@ function SourcePreview({ sourceId, highlight }: { sourceId: string; highlight?: 
     if (!text || !highlight || !bodyRef.current) return;
     const at = text.toLowerCase().indexOf(highlight.toLowerCase());
     if (at === -1) return;
-    const marker = bodyRef.current.querySelector('mark');
     const walker = document.createTreeWalker(bodyRef.current, NodeFilter.SHOW_TEXT);
     let node: Node | null = null;
     while ((node = walker.nextNode())) {
@@ -161,7 +194,6 @@ function SourcePreview({ sourceId, highlight }: { sourceId: string; highlight?: 
         break;
       }
     }
-    void marker;
   }, [text, highlight]);
 
   if (!source) return <div className="pane-body pane-loading">Source not found.</div>;
@@ -176,14 +208,13 @@ function SourcePreview({ sourceId, highlight }: { sourceId: string; highlight?: 
           </p>
           <p className="source-provenance mono">File: {source.originalName}</p>
         </div>
-        <button className="linkish" onClick={() => useStore.setState({ worldFocusEntityId: null })} hidden>close</button>
       </header>
       {source.extractionWarning && <p className="source-warning" role="note">{source.extractionWarning}</p>}
       {error && <p className="source-warning" role="alert">{error}</p>}
       {!text && !error && <p className="pane-loading">Opening…</p>}
       {text !== null && (
         <div className="source-text">
-          {highlight ? <HighlightedText text={text} highlight={highlight} /> : text.split(/\n\s*\n/).map((paragraph, index) => <p key={index}>{paragraph || '\u00a0'}</p>)}
+          {highlight ? <HighlightedText text={text} highlight={highlight} /> : text.split(/\n\s*\n/).map((paragraph, index) => <p key={index}>{paragraph || ' '}</p>)}
         </div>
       )}
       <footer className="source-preview-foot">
@@ -224,11 +255,21 @@ export function SourcesPane() {
   const busy = useStore((s) => s.sourcesBusy);
   const loadSources = useStore((s) => s.loadSources);
   const searchSources = useStore((s) => s.searchSources);
+  const { upload, progress } = useSourceUpload();
   const [query, setQuery] = useState('');
   const [classificationFilter, setClassificationFilter] = useState<SourceClassification | 'all'>('all');
+  const [authorityFilter, setAuthorityFilter] = useState<SourceAuthority | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<'not-indexed' | 'limited' | null>(null);
+  const [importClassification, setImportClassification] = useState<SourceClassification>('other');
+  const [importAuthority, setImportAuthority] = useState<SourceAuthority>('unknown');
   const [preview, setPreview] = useState<{ sourceId: string; highlight?: string } | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [dragging, setDragging] = useState(false);
 
   useEffect(() => { void loadSources(); }, [loadSources]);
+
+  // Selections belong to one search; a new search starts clean.
+  useEffect(() => { setPicked([]); }, [hitsFor]);
 
   // Agent citations open the cited source directly (provenance, handoff §32).
   useEffect(() => {
@@ -248,15 +289,47 @@ export function SourcesPane() {
       return () => clearTimeout(id);
     }
     const id = setTimeout(() => {
-      void searchSources(trimmed, classificationFilter === 'all' ? {} : { classifications: [classificationFilter] });
+      const filters: { classifications?: SourceClassification[]; authorities?: SourceAuthority[] } = {};
+      if (classificationFilter !== 'all') filters.classifications = [classificationFilter];
+      if (authorityFilter !== 'all') filters.authorities = [authorityFilter];
+      void searchSources(trimmed, filters);
     }, 280);
     return () => clearTimeout(id);
-  }, [query, classificationFilter, searchSources]);
+  }, [query, classificationFilter, authorityFilter, searchSources]);
 
   const listed = useMemo(() => {
     if (hitsFor) return null;
-    return (sources ?? []).filter((source) => classificationFilter === 'all' || source.classification === classificationFilter);
-  }, [sources, hitsFor, classificationFilter]);
+    return (sources ?? []).filter((source) =>
+      (classificationFilter === 'all' || source.classification === classificationFilter)
+      && (authorityFilter === 'all' || source.authority === authorityFilter)
+      && (statusFilter === null || (statusFilter === 'limited' ? source.extractionStatus === 'partial' : isNotIndexed(source))));
+  }, [sources, hitsFor, classificationFilter, authorityFilter, statusFilter]);
+
+  const health = useMemo(() => {
+    const all = sources ?? [];
+    return {
+      total: all.length,
+      notIndexed: all.filter(isNotIndexed).length,
+      limited: all.filter((source) => source.extractionStatus === 'partial').length,
+    };
+  }, [sources]);
+
+  const chosenHits = hits ? hits.filter((hit) => picked.includes(hit.chunkId)) : [];
+
+  const togglePick = (chunkId: string) => {
+    setPicked((current) => current.includes(chunkId) ? current.filter((id) => id !== chunkId) : [...current, chunkId]);
+  };
+
+  const askAboutPicked = () => {
+    const museId = findMuseId();
+    if (!museId || !hitsFor || !chosenHits.length) return;
+    const text = `In my Sources I found these passages:\n\n`
+      + chosenHits.map((hit, index) => `${index + 1}. From “${hit.title}”: “${hit.snippet}”`).join('\n')
+      + `\n\nWhat do they tell me about: ${hitsFor}?`;
+    openConversation(museId);
+    useStore.getState().prefillComposer(museId, text);
+    setPicked([]);
+  };
 
   if (preview) {
     const source = sources?.find((item) => item.id === preview.sourceId);
@@ -271,13 +344,28 @@ export function SourcesPane() {
           )}
         </header>
         <SourcePreview sourceId={preview.sourceId} highlight={preview.highlight} />
-        {source?.extractionStatus === 'failed' && null}
       </div>
     );
   }
 
   return (
-    <div className="sources-workspace">
+    <div className={`sources-workspace${dragging ? ' is-dropping' : ''}`}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        // Only leaving the workspace itself ends the drop; moving between its children does not.
+        const next = event.relatedTarget as Node | null;
+        if (!next || !event.currentTarget.contains(next)) setDragging(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        void upload(Array.from(event.dataTransfer.files), { classification: importClassification, authority: importAuthority });
+      }}>
+      {dragging && <div className="sources-drop-hint" aria-hidden="true">Drop files to add them to Sources</div>}
       <header className="sources-head">
         <h2>Sources</h2>
         <p>Existing story material — drafts, notes, research. Evidence for you and your agents; never promoted to Canon automatically.</p>
@@ -299,15 +387,35 @@ export function SourcesPane() {
             onClick={() => setClassificationFilter(option)}>{option === 'all' ? 'All' : option}</button>
         ))}
       </div>
-      <ImportControls />
+      <div className="sources-filters" role="group" aria-label="Filter by authority">
+        {(['all', ...AUTHORITIES] as const).map((option) => (
+          <button key={option} className={authorityFilter === option ? 'is-on' : ''}
+            aria-pressed={authorityFilter === option}
+            onClick={() => setAuthorityFilter(option)}>{option === 'all' ? 'Any authority' : AUTHORITY_LABEL[option]}</button>
+        ))}
+      </div>
+      <ImportControls upload={upload} progress={progress}
+        classification={importClassification} setClassification={setImportClassification}
+        authority={importAuthority} setAuthority={setImportAuthority} />
       {busy && hitsFor && <p className="pane-loading">Searching…</p>}
+      {hitsFor && hits && chosenHits.length > 0 && (
+        <div className="sources-picked" role="region" aria-label="Selected passages">
+          <span>{`${chosenHits.length} selected`}</span>
+          <button className="btn" onClick={askAboutPicked}>{`Ask Muse about ${chosenHits.length} passage${chosenHits.length === 1 ? '' : 's'}`}</button>
+          <button className="linkish" onClick={() => setPicked([])}>Clear selection</button>
+        </div>
+      )}
       {hitsFor && hits && (
         <div className="sources-results" aria-label="Search results">
           {hits.length === 0 && !busy && <p className="sources-empty">No matching passages. Exact names work best — try a single distinctive word.</p>}
           {hits.map((hit) => (
             <article key={hit.chunkId} className="source-hit">
+              <label className="source-hit-pick">
+                <input type="checkbox" checked={picked.includes(hit.chunkId)} onChange={() => togglePick(hit.chunkId)}
+                  aria-label={`Select passage from ${hit.title}`} />
+              </label>
               <h3>
-                <button className="linkish source-hit-open" onClick={() => setPreview({ sourceId: hit.sourceId, highlight: query.trim().split(/\s+/)[0] })}>
+                <button className="linkish source-hit-open" onClick={() => setPreview({ sourceId: hit.sourceId, highlight: hit.matchedTerms?.[0] ?? query.trim().split(/\s+/)[0] })}>
                   {hit.title}
                 </button>
               </h3>
@@ -315,17 +423,31 @@ export function SourcesPane() {
               <p className="source-hit-meta">
                 {locationLabel(hit.location) ?? 'Passage'}
               </p>
+              {hit.matchedTerms?.length ? <p className="source-hit-matched">matched: {hit.matchedTerms.join(', ')}</p> : null}
               <div className="source-hit-actions">
-                <button className="btn" onClick={() => setPreview({ sourceId: hit.sourceId, highlight: query.trim().split(/\s+/)[0] })}>Open source</button>
+                <button className="btn" onClick={() => setPreview({ sourceId: hit.sourceId, highlight: hit.matchedTerms?.[0] ?? query.trim().split(/\s+/)[0] })}>Open source</button>
                 <button className="btn" title="Puts this passage into the Muse box so you can edit it before asking" onClick={() => {
-                  const muse = useStore.getState().agents.find((agent) => agent.role === 'muse') ?? useStore.getState().agents[0];
-                  if (!muse) return;
-                  openConversation(muse.id);
-                  useStore.getState().prefillComposer(muse.id, `In my Sources I found this passage from “${hit.title}”: “${hit.snippet}” — what does it tell me about: ${hitsFor}?`);
+                  const museId = findMuseId();
+                  if (!museId) return;
+                  openConversation(museId);
+                  useStore.getState().prefillComposer(museId, `In my Sources I found this passage from “${hit.title}”: “${hit.snippet}” — what does it tell me about: ${hitsFor}?`);
                 }}>Ask Muse about this</button>
               </div>
             </article>
           ))}
+        </div>
+      )}
+      {listed && health.total > 0 && (
+        <div className="sources-health" role="group" aria-label="Sources health">
+          <span>{`${health.total} source${health.total === 1 ? '' : 's'}`}</span>
+          {health.notIndexed > 0 && (
+            <button aria-pressed={statusFilter === 'not-indexed'}
+              onClick={() => setStatusFilter(statusFilter === 'not-indexed' ? null : 'not-indexed')}>{`${health.notIndexed} not indexed`}</button>
+          )}
+          {health.limited > 0 && (
+            <button aria-pressed={statusFilter === 'limited'}
+              onClick={() => setStatusFilter(statusFilter === 'limited' ? null : 'limited')}>{`${health.limited} limited text`}</button>
+          )}
         </div>
       )}
       {listed && (
@@ -348,7 +470,6 @@ export function SourcesPane() {
           ))}
         </div>
       )}
-      <Icon.Feather size={0} />
     </div>
   );
 }

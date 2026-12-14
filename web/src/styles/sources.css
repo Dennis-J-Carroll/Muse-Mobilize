@@ -17,12 +17,22 @@
 .sources-search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .sources-filters { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
-.sources-filters button {
+.sources-filters button, .sources-health button {
   border: 1px solid transparent; border-radius: 999px; padding: 4px 11px;
   background: transparent; color: var(--ink-mid); font-size: 11.5px;
 }
-.sources-filters button.is-on { background: var(--card-deep); color: var(--ink-onDeep); }
-.sources-filters button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sources-filters button.is-on, .sources-filters button[aria-pressed="true"], .sources-health button[aria-pressed="true"] { background: var(--card-deep); color: var(--ink-onDeep); }
+.sources-filters button:focus-visible, .sources-health button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.sources-workspace.is-dropping { outline: 2px dashed var(--accent); outline-offset: -8px; }
+.sources-drop-hint {
+  position: sticky; top: 8px; align-self: center; z-index: 1; margin-bottom: 8px;
+  padding: 7px 14px; border-radius: 999px; background: var(--card-deep); color: var(--ink-onDeep); font-size: 12px;
+}
+.sources-health { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 14px; color: var(--ink-mid); font-size: 11.5px; }
+.sources-health button { border-color: var(--line); }
+.sources-progress { margin: 6px 0 0; color: var(--ink-mid); font-size: 11.5px; }
+.sources-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; color: var(--ink-mid); font-size: 12px; }
 
 .sources-import { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin: 16px 0 6px; }
 .sources-import label { display: flex; flex-direction: column; gap: 4px; color: var(--ink-mid); font-size: 10.5px; }
@@ -58,6 +68,8 @@
   color: var(--ink-mid); font: italic 13px/1.55 var(--font-prose);
 }
 .source-hit-meta { margin: 0; color: var(--ink-soft); font-size: 11px; }
+.source-hit-matched { margin: 3px 0 0; color: var(--ink-soft); font-size: 10.5px; font-style: italic; }
+.source-hit-pick { display: inline-flex; margin-right: 8px; vertical-align: middle; }
 .source-hit-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .source-hit-actions .btn { min-height: 30px; padding: 4px 12px; font-size: 12px; }
 
