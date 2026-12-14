@@ -16,13 +16,16 @@ test('selection Ask opens a visible conversation without losing the selected man
   await expect(page.locator('.pane-editor')).toHaveClass(/pane-maximized/);
 });
 
-test('Sources Ask reveals Muse above the expanded source search and keeps the search', async ({ page, projectId }) => {
+test('Sources Ask fills the Muse box, sends only on Ask, and keeps the search', async ({ page, projectId }) => {
   await openTool(page, 'Sources');
   await page.getByLabel('Choose source files').setInputFiles({ name: 'trial-notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Trial notes\n\nThe crossing opens only at the new moon.') });
   await page.getByLabel('Search story material').fill('new moon crossing');
   await page.getByRole('button', { name: 'Ask Muse about this', exact: true }).first().click();
   const conversation = page.getByRole('region', { name: 'Muse conversation', exact: true });
   await expect(conversation).toBeVisible();
+  await expect(conversation.getByRole('textbox', { name: 'Ask Muse' })).toHaveValue(/new moon/);
+  await expect(conversation.locator('.run-text')).toHaveCount(0);
+  await conversation.getByRole('button', { name: 'Ask', exact: true }).click();
   await expect(conversation.locator('.run-text')).toBeVisible();
   await expect(page.locator('.pane-sources')).toHaveClass(/pane-maximized/);
   await page.keyboard.press('Escape');

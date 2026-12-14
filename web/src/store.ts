@@ -70,6 +70,7 @@ interface State {
   sourceHits: SourceSearchHit[] | null;
   sourceHitsFor: string | null;
   sourcesBusy: boolean;
+  composerPrefill: Record<string, string>; // agent id → text waiting to be placed in that agent's composer
 
   settings: SettingsView | null;
   providers: ProviderStatus[];
@@ -167,6 +168,8 @@ interface State {
   updateSource: (sourceId: string, patch: { title?: string; classification?: SourceClassification; authority?: SourceAuthority }) => Promise<void>;
   deleteSource: (sourceId: string) => Promise<boolean>;
   searchSources: (query: string, filters?: { classifications?: SourceClassification[]; authorities?: SourceAuthority[] }) => Promise<void>;
+  prefillComposer: (agentId: string, text: string) => void;
+  clearComposerPrefill: (agentId: string) => void;
 
   refreshEvents: () => Promise<void>;
   loadSettings: () => Promise<void>;
@@ -251,6 +254,7 @@ export const useStore = create<State>((set, get) => ({
   sourceHits: null,
   sourceHitsFor: null,
   sourcesBusy: false,
+  composerPrefill: {},
   settings: null,
   providers: [],
 
@@ -320,7 +324,7 @@ export const useStore = create<State>((set, get) => ({
   sources: null,
   sourceHits: null,
   sourceHitsFor: null,
-  sourcesBusy: false, selection: null, error: null });
+  sourcesBusy: false, composerPrefill: {}, selection: null, error: null });
       const drafting = workspaces.find((w) => w.id === 'drafting') ?? workspaces[0];
       if (drafting) await get().applyWorkspace(drafting.id);
       else {
@@ -1439,6 +1443,15 @@ export const useStore = create<State>((set, get) => ({
       if (get().project !== s.project || projectSession !== session) return;
       set({ error: `Search failed: ${err.message}`, sourcesBusy: false });
     }
+  },
+
+  prefillComposer(agentId, text) {
+    set({ composerPrefill: { ...get().composerPrefill, [agentId]: text } });
+  },
+
+  clearComposerPrefill(agentId) {
+    const { [agentId]: _gone, ...rest } = get().composerPrefill;
+    set({ composerPrefill: rest });
   },
 
   async refreshEvents() {

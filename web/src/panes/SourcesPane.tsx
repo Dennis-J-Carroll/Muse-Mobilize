@@ -317,11 +317,11 @@ export function SourcesPane() {
               </p>
               <div className="source-hit-actions">
                 <button className="btn" onClick={() => setPreview({ sourceId: hit.sourceId, highlight: query.trim().split(/\s+/)[0] })}>Open source</button>
-                <button className="btn" onClick={() => {
+                <button className="btn" title="Puts this passage into the Muse box so you can edit it before asking" onClick={() => {
                   const muse = useStore.getState().agents.find((agent) => agent.role === 'muse') ?? useStore.getState().agents[0];
                   if (!muse) return;
                   openConversation(muse.id);
-                  void useStore.getState().ask(muse.id, `In my Sources I found this passage from “${hit.title}”: “${hit.snippet}” — what does it tell me about: ${hitsFor}?`, false);
+                  useStore.getState().prefillComposer(muse.id, `In my Sources I found this passage from “${hit.title}”: “${hit.snippet}” — what does it tell me about: ${hitsFor}?`);
                 }}>Ask Muse about this</button>
               </div>
             </article>
