@@ -23,3 +23,8 @@ export function classifyError(err: unknown): ErrorReply {
   }
   return { status: 500, body: { error: INTERNAL_MESSAGE, code: 'internal' }, log: true };
 }
+
+/** A stored file is damaged. The writer gets the generic 500 reply; the path stays in the server log. */
+export class DamagedStoreError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) { super(message, options); this.name = 'DamagedStoreError'; }
+}

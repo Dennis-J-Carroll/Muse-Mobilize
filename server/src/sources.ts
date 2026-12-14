@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { safeJoin, ensureDir, exists } from './paths.js';
+import { ValidationError } from './errors.js';
 import type {
   StorySource, SourceChunk, SourceSearchHit, SourceCitation, SourceLocation,
   SourceClassification, SourceAuthority,
@@ -96,7 +97,7 @@ export async function readSources(projectDir: string): Promise<StorySource[]> {
 
 export async function readSource(projectDir: string, sourceId: string): Promise<StorySource> {
   const found = (await readIndex(projectDir)).sources.find((s) => s.id === sourceId);
-  if (!found) throw new Error(`No such source: ${sourceId}`);
+  if (!found) throw new ValidationError(`No such source: ${sourceId}`, 'not_found');
   return found;
 }
 
@@ -507,18 +508,18 @@ export interface ImportSourceInput {
 export async function importSource(projectDir: string, input: ImportSourceInput): Promise<{ source: StorySource; duplicate: boolean }> {
   const name = String(input.name ?? '').trim();
   const base = path.basename(name).replace(/[\\/\u0000-\u001f]/g, '_');
-  if (!base || base === '.' || base === '..') throw new Error('A readable file name is required.');
+  if (!base || base === '.' || base === '..') throw new ValidationError('A readable file name is required.');
   const type = sourceTypeForName(base);
-  if (!type) throw new Error('Supported source types are .md, .txt, .docx, and .pdf.');
+  if (!type) throw new ValidationError('Supported source types are .md, .txt, .docx, and .pdf.');
   const data = String(input.data ?? '').replace(/\s+/g, '');
-  if (!data || !/^[a-z0-9+/]+={0,2}$/i.test(data)) throw new Error('Valid base64 file data is required.');
+  if (!data || !/^[a-z0-9+/]+={0,2}$/i.test(data)) throw new ValidationError('Valid base64 file data is required.');
   const bytes = Buffer.from(data, 'base64');
-  if (!bytes.length) throw new Error('The file is empty.');
-  if (bytes.length > MAX_SOURCE_BYTES) throw new Error('Source files must be 20 MB or smaller.');
+  if (!bytes.length) throw new ValidationError('The file is empty.');
+  if (bytes.length > MAX_SOURCE_BYTES) throw new ValidationError('Source files must be 20 MB or smaller.', 'too_large');
 
   const hash = hashBytes(bytes);
   const existing = await readIndex(projectDir);
-  if (existing.sources.length >= MAX_SOURCES) throw new Error('This project has reached its Sources limit.');
+  if (existing.sources.length >= MAX_SOURCES) throw new ValidationError('This project has reached its Sources limit.', 'limit_reached');
   const duplicate = existing.sources.find((s) => s.sourceHash === hash);
   if (duplicate) return { source: duplicate, duplicate: true };
 
@@ -575,18 +576,18 @@ export interface SourceMetadataPatch {
 export async function updateSourceMetadata(projectDir: string, sourceId: string, patch: SourceMetadataPatch): Promise<StorySource> {
   const index = await readIndex(projectDir);
   const source = index.sources.find((s) => s.id === sourceId);
-  if (!source) throw new Error(`No such source: ${sourceId}`);
+  if (!source) throw new ValidationError(`No such source: ${sourceId}`, 'not_found');
   if (patch.title !== undefined) {
     const title = String(patch.title).trim().slice(0, 300);
-    if (!title) throw new Error('Title cannot be empty.');
+    if (!title) throw new ValidationError('Title cannot be empty.');
     source.title = title;
   }
   if (patch.classification !== undefined) {
-    if (!CLASSIFICATIONS.includes(patch.classification)) throw new Error('Unknown classification.');
+    if (!CLASSIFICATIONS.includes(patch.classification)) throw new ValidationError('Unknown classification.');
     source.classification = patch.classification;
   }
   if (patch.authority !== undefined) {
-    if (!AUTHORITIES.includes(patch.authority)) throw new Error('Unknown authority.');
+    if (!AUTHORITIES.includes(patch.authority)) throw new ValidationError('Unknown authority.');
     source.authority = patch.authority;
   }
   source.updatedAt = new Date().toISOString();
@@ -598,7 +599,7 @@ export async function updateSourceMetadata(projectDir: string, sourceId: string,
 export async function deleteSource(projectDir: string, sourceId: string): Promise<StorySource> {
   const index = await readIndex(projectDir);
   const found = index.sources.find((s) => s.id === sourceId);
-  if (!found) throw new Error(`No such source: ${sourceId}`);
+  if (!found) throw new ValidationError(`No such source: ${sourceId}`, 'not_found');
   index.sources = index.sources.filter((s) => s.id !== sourceId);
   await writeIndex(projectDir, index);
   await fs.rm(originalPath(projectDir, sourceId), { force: true });
