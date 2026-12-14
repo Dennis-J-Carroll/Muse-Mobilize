@@ -15,6 +15,7 @@ import type {
   ProviderCheckResult, ProviderStatus, Region, Scene, SceneBoard, SceneStatus, SceneTheme, Selection, SettingsView, StoryImage, WorkspaceDef, WorldMap, WorldProfile,
 } from './types';
 import type { StorySource, SourceSearchHit, SourceClassification, SourceAuthority } from './sources';
+import { SOURCE_TOO_LARGE_MESSAGE, sourceFileTooLarge } from './sources';
 
 interface DocState {
   content: string;
@@ -1367,6 +1368,7 @@ export const useStore = create<State>((set, get) => ({
     const session = projectSession;
     const s = get();
     if (!s.project) return null;
+    if (sourceFileTooLarge(file)) { set({ error: `“${file.name}”: ${SOURCE_TOO_LARGE_MESSAGE}` }); return null; }
     set({ sourcesBusy: true });
     try {
       const { source, duplicate } = await api.importSource(s.project.id, file, meta);
