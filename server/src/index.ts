@@ -55,8 +55,10 @@ import { buildContext } from './context.js';
 import { readBinder, saveBinder, previewBinder, verifyBinderSnapshot, packageBinder } from './binder.js';
 import { applyRecordProposal, previewRecordProposal, RecordProposalError } from './record-proposals.js';
 import { trialGuard, trialEnabled } from './trial.js';
+import { hostGuard } from './host-guard.js';
 
 const app = express();
+app.use(hostGuard);
 app.use(trialGuard);
 if (trialEnabled()) await readSettings(); // Fail closed before listening if isolation is missing.
 const archiveJobs = new ArchiveJobs(path.join(CONFIG_DIR, 'archive-jobs'));
