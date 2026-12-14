@@ -20,6 +20,7 @@
     "typecheck": "tsc --noEmit -p server && tsc --noEmit -p web",
     "pretest": "node scripts/require-node.cjs",
     "test": "npm -w server run test",
+    "test:web": "node --import tsx --test web/test/*.test.ts",
     "prebuild": "node scripts/require-node.cjs",
     "build": "npm -w web run build",
     "share:setup": "npm run build && node scripts/share-trial.mjs --setup",
