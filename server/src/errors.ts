@@ -8,6 +8,15 @@ export interface ErrorReply { status: number; body: { error: string; code: strin
 
 export const INTERNAL_MESSAGE = 'The server could not complete that request.';
 
+/**
+ * A stored file is damaged. The writer sees publicMessage when given, otherwise the generic
+ * reply; the path and cause stay in the server log.
+ */
+export class DamagedStoreError extends Error {
+  readonly publicMessage?: string;
+  constructor(message: string, options?: { cause?: unknown; publicMessage?: string }) { super(message, { cause: options?.cause }); this.name = 'DamagedStoreError'; this.publicMessage = options?.publicMessage; }
+}
+
 // Plain Error stays 400 because ~200 existing throw sites are user-facing messages;
 // real crashes and filesystem errors become 500 so internals (paths, stack text) never reach the page.
 export function classifyError(err: unknown): ErrorReply {
@@ -21,10 +30,6 @@ export function classifyError(err: unknown): ErrorReply {
   if (err instanceof Error && err.constructor === Error && !('syscall' in err)) {
     return { status: 400, body: { error: err.message, code: 'invalid' }, log: false };
   }
+  if (err instanceof DamagedStoreError) return { status: 500, body: { error: err.publicMessage ?? INTERNAL_MESSAGE, code: 'damaged_store' }, log: true };
   return { status: 500, body: { error: INTERNAL_MESSAGE, code: 'internal' }, log: true };
-}
-
-/** A stored file is damaged. The writer gets the generic 500 reply; the path stays in the server log. */
-export class DamagedStoreError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) { super(message, options); this.name = 'DamagedStoreError'; }
 }

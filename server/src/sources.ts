@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import zlib from 'node:zlib';
 import { safeJoin, ensureDir, exists } from './paths.js';
-import { ValidationError } from './errors.js';
+import { ValidationError, DamagedStoreError } from './errors.js';
+import { persistJson, serialized } from './json-store.js';
 import type {
   StorySource, SourceChunk, SourceSearchHit, SourceCitation, SourceLocation,
   SourceClassification, SourceAuthority,
@@ -26,6 +28,10 @@ import type {
 
 export const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
 export const MAX_SOURCES = 500;
+export const SOURCES_INDEX_DAMAGED = 'Your Sources list (sources/index.json) is damaged, so Muse stopped instead of overwriting it. Restore it from a project backup, or move the file aside to start an empty list.';
+
+/** Cap per PDF stream or DOCX part, so a decompression bomb stops here instead of exhausting memory. */
+const MAX_INFLATED_BYTES = 64 * 1024 * 1024;
 
 const CLASSIFICATIONS: SourceClassification[] = ['manuscript', 'notes', 'research', 'reference', 'archive', 'other'];
 const AUTHORITIES: SourceAuthority[] = ['unknown', 'historical', 'working', 'authoritative'];
@@ -73,22 +79,24 @@ export function hashBytes(bytes: Buffer | string): string {
 
 /* ------------------------------------------------------------------ reading */
 
+/** A missing index is an empty list; a damaged one is an error, so the next write cannot overwrite it. */
 async function readIndex(projectDir: string): Promise<SourcesIndex> {
   const file = indexPath(projectDir);
   if (!(await exists(file))) return { version: 1, sources: [] };
+  const damaged = (reason: string, cause?: unknown) => new DamagedStoreError(`Damaged sources index at ${file}: ${reason}`, { cause, publicMessage: SOURCES_INDEX_DAMAGED });
+  let parsed: SourcesIndex;
   try {
-    const parsed = JSON.parse(await fs.readFile(file, 'utf8')) as SourcesIndex;
-    if (parsed?.version !== 1 || !Array.isArray(parsed.sources)) return { version: 1, sources: [] };
-    return { version: 1, sources: parsed.sources.filter((s) => s && typeof s.id === 'string') };
-  } catch {
-    // A damaged index must not take the project down; treated as empty.
-    return { version: 1, sources: [] };
+    parsed = JSON.parse(await fs.readFile(file, 'utf8')) as SourcesIndex;
+  } catch (error) {
+    throw damaged('it is not readable JSON', error);
   }
+  if (parsed?.version !== 1) throw damaged(`unsupported version ${String((parsed as any)?.version)}`);
+  if (!Array.isArray(parsed.sources)) throw damaged('sources is not a list');
+  return { version: 1, sources: parsed.sources.filter((s) => s && typeof s.id === 'string') };
 }
 
 async function writeIndex(projectDir: string, index: SourcesIndex): Promise<void> {
-  await ensureDir(sourcesDir(projectDir));
-  await fs.writeFile(indexPath(projectDir), JSON.stringify(index, null, 2), 'utf8');
+  await persistJson(indexPath(projectDir), index);
 }
 
 export async function readSources(projectDir: string): Promise<StorySource[]> {
@@ -173,104 +181,6 @@ function extractText(bytes: Buffer): ExtractedDoc {
   return { text: raw, status: 'ready', locations };
 }
 
-/**
- * DOCX is a ZIP of XML parts. Extract word/document.xml with a tiny, trusted
- * inflate (RFC 1951 raw DEFLATE) and pull paragraph text from the XML —
- * enough for prose retrieval, not pixel-perfect Word reconstruction.
- */
-function inflateRaw(data: Buffer): Buffer {
-  const out: number[] = [];
-  let bitPos = 0;
-  const readBits = (count: number): number => {
-    let value = 0;
-    for (let i = 0; i < count; i++) {
-      const byte = data[bitPos >> 3] ?? 0;
-      value |= ((byte >> (bitPos & 7)) & 1) << i;
-      bitPos += 1;
-    }
-    return value;
-  };
-  const LENS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
-  const LEXT = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
-  const DISTS = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
-  const DEXT = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
-
-  interface Huff { counts: number[]; symbols: number[] }
-  const table = (lengths: number[]): Huff => {
-    const counts = new Array(16).fill(0);
-    for (const l of lengths) counts[l] += 1;
-    counts[0] = 0;
-    const offsets = new Array(16).fill(0);
-    for (let i = 1; i < 16; i++) offsets[i] = offsets[i - 1] + counts[i - 1];
-    const symbols = new Array(lengths.filter((l) => l !== 0).length);
-    for (let sym = 0; sym < lengths.length; sym++) if (lengths[sym]) symbols[offsets[lengths[sym]]++] = sym;
-    return { counts, symbols };
-  };
-  const decode = (t: Huff): number => {
-    let code = 0; let first = 0; let index = 0;
-    for (let len = 1; len < 16; len++) {
-      code |= readBits(1);
-      const count = t.counts[len];
-      if (code - first < count) return t.symbols[index + (code - first)];
-      index += count; first += count; first <<= 1; code <<= 1;
-    }
-    throw new Error('Invalid compressed data in DOCX archive.');
-  };
-
-  for (;;) {
-    const final = readBits(1);
-    const type = readBits(2);
-    if (type === 0) {
-      bitPos = (bitPos + 7) & ~7;
-      const len = data[bitPos >> 3] | (data[(bitPos >> 3) + 1] << 8);
-      bitPos += 32;
-      for (let i = 0; i < len; i++) out.push(data[bitPos >> 3]);
-      bitPos += len * 8;
-    } else {
-      let litLens: number[]; let distLens: number[];
-      if (type === 1) {
-        litLens = new Array(288).fill(8); litLens.fill(9, 144, 256); litLens.fill(7, 256, 280); litLens.fill(8, 280, 288);
-        distLens = new Array(30).fill(5);
-      } else if (type === 2) {
-        const nlit = readBits(5) + 257;
-        const ndist = readBits(5) + 1;
-        const ncode = readBits(4) + 4;
-        const order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
-        const codeLens = new Array(19).fill(0);
-        for (let i = 0; i < ncode; i++) codeLens[order[i]] = readBits(3);
-        const codeTable = table(codeLens);
-        const lens: number[] = [];
-        while (lens.length < nlit + ndist) {
-          const sym = decode(codeTable);
-          if (sym < 16) lens.push(sym);
-          else if (sym === 16) { const prev = lens[lens.length - 1]; const n = 3 + readBits(2); for (let i = 0; i < n; i++) lens.push(prev); }
-          else if (sym === 17) { const n = 3 + readBits(3); for (let i = 0; i < n; i++) lens.push(0); }
-          else { const n = 11 + readBits(7); for (let i = 0; i < n; i++) lens.push(0); }
-        }
-        litLens = lens.slice(0, nlit);
-        distLens = lens.slice(nlit, nlit + ndist);
-      } else throw new Error('Invalid DOCX compression block.');
-      const litTable = table(litLens);
-      const distTable = table(distLens);
-      for (;;) {
-        const sym = decode(litTable);
-        if (sym < 256) out.push(sym);
-        else if (sym === 256) break;
-        else {
-          const li = sym - 257;
-          const length = LENS[li] + readBits(LEXT[li]);
-          const dsym = decode(distTable);
-          const dist = DISTS[dsym] + readBits(DEXT[dsym]);
-          for (let i = 0; i < length; i++) out.push(out[out.length - dist]);
-        }
-      }
-    }
-    if (final) break;
-    bitPos = (bitPos + 7) & ~7;
-  }
-  return Buffer.from(out);
-}
-
 /** List local-file entries of a ZIP central directory. */
 function zipEntries(bytes: Buffer): { name: string; start: number; compressedSize: number; method: number }[] {
   // Find the End Of Central Directory record from the tail.
@@ -327,17 +237,32 @@ function xmlToText(xml: string): { text: string; locations: ExtractedDoc['locati
   return { text: lines.join('\n\n'), locations };
 }
 
+function inflateZipEntry(data: Buffer): Buffer {
+  try { return zlib.inflateRawSync(data, { maxOutputLength: MAX_INFLATED_BYTES }); }
+  catch { throw new Error('This DOCX could not be read: its document text could not be decompressed.'); }
+}
+
+/** DOCX is a ZIP of XML parts; word/document.xml is inflated and its paragraphs read. */
 function extractDocx(bytes: Buffer): ExtractedDoc {
   const entries = zipEntries(bytes);
   const doc = entries.find((e) => e.name === 'word/document.xml');
   if (!doc) throw new Error('This DOCX could not be read: word/document.xml is missing.');
   const slice = bytes.subarray(doc.start, doc.start + doc.compressedSize);
-  const xmlBytes = doc.method === 0 ? slice : inflateRaw(slice);
+  const xmlBytes = doc.method === 0 ? slice : inflateZipEntry(slice);
   const { text, locations } = xmlToText(xmlBytes.toString('utf8'));
   if (!text.trim()) {
     return { text: '', status: 'partial', warning: 'This DOCX opened, but no readable text was found in its document body.', locations };
   }
   return { text, status: 'ready', locations };
+}
+
+/**
+ * FlateDecode streams are zlib-wrapped (RFC 1950); a few writers emit raw DEFLATE.
+ * A truncated stream yields what it holds.
+ */
+function inflatePdfStream(data: Buffer): Buffer {
+  const options = { maxOutputLength: MAX_INFLATED_BYTES, finishFlush: zlib.constants.Z_SYNC_FLUSH };
+  try { return zlib.inflateSync(data, options); } catch { return zlib.inflateRawSync(data, options); }
 }
 
 /**
@@ -351,25 +276,32 @@ function extractPdf(bytes: Buffer): ExtractedDoc {
   if (!pdf.startsWith('%PDF')) throw new Error('This PDF could not be read: not a PDF file.');
 
   const chunks: { page?: number; text: string }[] = [];
-  // Content streams, newest objects first is unnecessary; order by appearance.
-  const streamRe = /stream\r?\n?/g;
+  // Content streams, ordered by appearance. The lookbehind keeps "endstream" from matching.
+  const streamRe = /(?<![A-Za-z])stream(?:\r\n|\r|\n)?/g;
+  // Page numbers come from an incremental count, so each page marker is scanned once.
+  let pagesSeen = 0;
+  let scannedTo = 0;
   let match: RegExpExecArray | null;
   while ((match = streamRe.exec(pdf))) {
     const start = match.index + match[0].length;
     const end = pdf.indexOf('endstream', start);
     if (end === -1) break;
-    const raw = bytes.subarray(Buffer.byteLength(pdf.slice(0, start), 'latin1'), Buffer.byteLength(pdf.slice(0, end), 'latin1'));
-    streamRe.lastIndex = end;
+    // latin1 is one byte per character, so string indexes are byte offsets.
+    const raw = bytes.subarray(start, end);
+    streamRe.lastIndex = end + 'endstream'.length;
+    // Filter lookup uses this object's own dictionary, wherever the Filter key sits in it.
+    const head = pdf.slice(Math.max(0, match.index - 4096), match.index);
+    const dict = head.slice(Math.max(0, head.lastIndexOf('endobj')));
+    const flate = dict.includes('/FlateDecode');
     let content: string;
-    if (pdf.slice(Math.max(0, match.index - 20), match.index).includes('FlateDecode')) {
-      try { content = inflateRaw(raw).toString('latin1'); } catch { continue; }
+    if (flate) {
+      try { content = inflatePdfStream(raw).toString('latin1'); } catch { continue; }
     } else {
       content = raw.toString('latin1');
     }
-    // Page number: count /Type /Page occurrences before this stream.
-    const before = pdf.slice(0, match.index);
-    const page = (before.match(/\/Type\s*\/Page[^s]/g) ?? []).length || undefined;
-    chunks.push({ page, text: content });
+    pagesSeen += (pdf.slice(scannedTo, match.index).match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+    scannedTo = match.index;
+    chunks.push({ page: pagesSeen || undefined, text: content });
   }
 
   const decodePdfString = (s: string): string => s
@@ -480,9 +412,11 @@ export function chunkSourceText(sourceId: string, text: string, locations: Extra
 }
 
 async function writeSearchIndex(projectDir: string, sourceId: string, chunks: SourceChunk[]): Promise<void> {
-  await ensureDir(path.dirname(searchIndexPath(projectDir, sourceId)));
-  await fs.writeFile(searchIndexPath(projectDir, sourceId), JSON.stringify({ version: 1, chunks }, null, 2), 'utf8');
+  await persistJson(searchIndexPath(projectDir, sourceId), { version: 1, chunks });
 }
+
+/** One queue per project: every read-modify-write of sources/index.json runs in order. */
+const sourcesKey = (projectDir: string) => `sources::${path.resolve(projectDir)}`;
 
 /* -------------------------------------------------------------- import etc */
 
@@ -506,6 +440,10 @@ export interface ImportSourceInput {
  * than re-extracted; same name + different content stays a distinct source.
  */
 export async function importSource(projectDir: string, input: ImportSourceInput): Promise<{ source: StorySource; duplicate: boolean }> {
+  return serialized(sourcesKey(projectDir), () => importSourceLocked(projectDir, input));
+}
+
+async function importSourceLocked(projectDir: string, input: ImportSourceInput): Promise<{ source: StorySource; duplicate: boolean }> {
   const name = String(input.name ?? '').trim();
   const base = path.basename(name).replace(/[\\/\u0000-\u001f]/g, '_');
   if (!base || base === '.' || base === '..') throw new ValidationError('A readable file name is required.');
@@ -574,6 +512,10 @@ export interface SourceMetadataPatch {
 
 /** Metadata edits never touch the original file bytes or the extraction. */
 export async function updateSourceMetadata(projectDir: string, sourceId: string, patch: SourceMetadataPatch): Promise<StorySource> {
+  return serialized(sourcesKey(projectDir), () => updateSourceMetadataLocked(projectDir, sourceId, patch));
+}
+
+async function updateSourceMetadataLocked(projectDir: string, sourceId: string, patch: SourceMetadataPatch): Promise<StorySource> {
   const index = await readIndex(projectDir);
   const source = index.sources.find((s) => s.id === sourceId);
   if (!source) throw new ValidationError(`No such source: ${sourceId}`, 'not_found');
@@ -597,6 +539,10 @@ export async function updateSourceMetadata(projectDir: string, sourceId: string,
 
 /** Remove a source and its managed index data. Originals go with it. */
 export async function deleteSource(projectDir: string, sourceId: string): Promise<StorySource> {
+  return serialized(sourcesKey(projectDir), () => deleteSourceLocked(projectDir, sourceId));
+}
+
+async function deleteSourceLocked(projectDir: string, sourceId: string): Promise<StorySource> {
   const index = await readIndex(projectDir);
   const found = index.sources.find((s) => s.id === sourceId);
   if (!found) throw new ValidationError(`No such source: ${sourceId}`, 'not_found');
@@ -770,6 +716,10 @@ export async function readSourceChunk(projectDir: string, sourceId: string, chun
 
 /** Rebuild every derived index from extracted text (backup restore path). */
 export async function rebuildSourceIndexes(projectDir: string): Promise<{ rebuilt: number; sources: number }> {
+  return serialized(sourcesKey(projectDir), () => rebuildSourceIndexesLocked(projectDir));
+}
+
+async function rebuildSourceIndexesLocked(projectDir: string): Promise<{ rebuilt: number; sources: number }> {
   const index = await readIndex(projectDir);
   let rebuilt = 0;
   for (const source of index.sources) {
