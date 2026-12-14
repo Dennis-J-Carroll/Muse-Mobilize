@@ -10,6 +10,7 @@ export interface DocumentMeta {
 }
 
 export interface ProjectManifest {
+  schemaVersion?: number; // project.json format; absent means 1 (written before versioning)
   id: string;
   name: string;
   createdAt: string;
