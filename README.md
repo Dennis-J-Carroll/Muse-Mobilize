@@ -57,6 +57,8 @@ These two views use a sample project and an offline example response.
 
 ## Run it
 
+**Requirements:** Node 22 or newer. The repo's `.nvmrc` pins 22, so `nvm use` picks it up. On older Node, `npm run dev`, `build`, `test`, and `test:browser` stop with a one-line message instead of failing later. The runtime API listens on 127.0.0.1 only; `npm run dev:phone` opens it to your network for phone testing, and the API has no login, so use it only on a network you trust.
+
 ```bash
 npm install
 npm run dev

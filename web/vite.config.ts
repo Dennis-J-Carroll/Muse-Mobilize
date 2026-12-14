@@ -9,7 +9,8 @@ export default defineConfig({
     strictPort: true,
     open: true,
     proxy: {
-      '/api': { target: 'http://localhost:5178', changeOrigin: true },
+      // The server binds 127.0.0.1 only, and `localhost` can resolve to ::1 first.
+      '/api': { target: 'http://127.0.0.1:5178', changeOrigin: true },
     },
   },
 });

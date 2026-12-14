@@ -4,19 +4,27 @@
   "version": "0.1.0",
   "description": "A writers' room you can assemble around the page.",
   "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
   "workspaces": [
     "server",
     "web"
   ],
   "scripts": {
     "dev": "concurrently -n server,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",
-    "dev:phone": "concurrently --kill-others -n server,web -c blue,green \"npm:dev:server\" \"npm -w web run dev -- --host 0.0.0.0\"",
+    "predev": "node scripts/require-node.cjs",
+    "dev:phone": "concurrently --kill-others -n server,web -c blue,green \"MUSE_HOST=0.0.0.0 npm -w server run dev\" \"npm -w web run dev -- --host 0.0.0.0\"",
     "dev:server": "npm -w server run dev",
     "dev:web": "npm -w web run dev",
+    "typecheck": "tsc --noEmit -p server && tsc --noEmit -p web",
+    "pretest": "node scripts/require-node.cjs",
     "test": "npm -w server run test",
+    "prebuild": "node scripts/require-node.cjs",
     "build": "npm -w web run build",
     "share:setup": "npm run build && node scripts/share-trial.mjs --setup",
     "share:start": "npm run build && node scripts/share-trial.mjs",
+    "pretest:browser": "node scripts/require-node.cjs",
     "test:browser": "playwright test",
     "test:mobilize": "node skills/mobilize/tests/mobilize.test.mjs"
   },
