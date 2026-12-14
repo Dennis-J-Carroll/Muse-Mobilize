@@ -180,3 +180,66 @@ test('cache invalidation: delete and rebuild both drop prepared sources', async 
   await rebuildSourceIndexes(dir);
   assert.equal(sourceSearchCacheStats().entries, 0);
 });
+
+/* ------------------------------------------------------- cold path parity */
+
+function mulberry32(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const MIXED_ALPHABET = ['A', 'z', 'Q', ' ', '\n', "'", '’', 'ß', 'Æ', 'Ø', 'ø', 'İ', 'ı', '℃', 'Ⅳ', 'Ａ', 'é', 'é', 'Σ', 'ς', 'Н', 'а', 'т', 'ш', '😀', '\ud800', '7', '-', '.', 'ﬁ'];
+function mixedStrings(): string[] {
+  const rand = mulberry32(7);
+  const out: string[] = [];
+  for (let n = 0; n < 2000; n++) {
+    const len = Math.floor(rand() * 41);
+    let s = '';
+    for (let k = 0; k < len; k++) s += MIXED_ALPHABET[Math.floor(rand() * MIXED_ALPHABET.length)];
+    out.push(s);
+  }
+  return out;
+}
+
+test('foldPlain matches foldText on mixed scripts', async () => {
+  const { foldPlain } = await import('../src/sources.js');
+  for (const s of mixedStrings()) assert.equal(foldPlain(s), foldText(s).text, `foldPlain differs for ${JSON.stringify(s)}`);
+});
+
+test('countTerms matches token-by-token counting', async () => {
+  const { foldPlain, countTerms } = await import('../src/sources.js');
+  for (const s of mixedStrings()) {
+    const folded = foldPlain(s);
+    // Stop words are never produced by this alphabet, so the length filter alone is the reference.
+    const expected = new Map<string, number>();
+    for (const { term } of tokenizeFolded(folded)) if (term.length > 1) expected.set(term, (expected.get(term) ?? 0) + 1);
+    assert.deepEqual(countTerms(folded), expected, `countTerms differs for ${JSON.stringify(s)}`);
+  }
+});
+
+test('foldPlain keeps ASCII capitals produced by NFKD', async () => {
+  const { foldPlain } = await import('../src/sources.js');
+  const sample = '℃ Ⅳ İstanbul Søren’s';
+  assert.equal(foldPlain(sample), foldText(sample).text);
+  assert.equal(foldText(sample).text, "°C iv istanbul soren's");
+});
+
+/* ------------------------------------------------------------- cache races */
+
+test('a search that overlaps a cache clear does not repopulate the cache', async (t) => {
+  const dir = await projectFixture(t);
+  await importSource(dir, { name: 'one.md', data: b64('The lantern burned low over the harbor wall at night.') });
+  await importSource(dir, { name: 'two.md', data: b64('Another lantern hung above the market gate, unlit.') });
+  clearSourceSearchCache();
+  const pending = searchSources(dir, { query: 'lantern' });
+  clearSourceSearchCache();
+  const hits = await pending;
+  assert.ok(hits.length > 0);
+  assert.equal(sourceSearchCacheStats().entries, 0);
+  await searchSources(dir, { query: 'lantern' });
+  assert.equal(sourceSearchCacheStats().entries, 2);
+});

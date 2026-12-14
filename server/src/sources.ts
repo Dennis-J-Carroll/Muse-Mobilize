@@ -490,6 +490,12 @@ const FOLD_MAP: Record<string, string> = { 'ø': 'o', 'æ': 'ae', 'œ': 'oe', '�
  * original with text.slice(map[s], map[e]). map.length === folded.length + 1.
  */
 export function foldText(text: string): { text: string; map: Int32Array } {
+  // ASCII fast path: one unit per char, so the map is the identity.
+  if (!/[^\x00-\x7f]/.test(text)) {
+    const identity = new Int32Array(text.length + 1);
+    for (let k = 0; k <= text.length; k++) identity[k] = k;
+    return { text: text.toLowerCase(), map: identity };
+  }
   let folded = '';
   const map: number[] = [];
   let i = 0;
@@ -497,13 +503,34 @@ export function foldText(text: string): { text: string; map: Int32Array } {
     const code = ch.charCodeAt(0);
     let piece: string;
     if (code < 128) piece = code >= 65 && code <= 90 ? ch.toLowerCase() : ch;
-    else piece = [...ch.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')].map((c) => FOLD_MAP[c] ?? c).join('');
+    else piece = foldChar(ch);
     folded += piece;
     for (let u = 0; u < piece.length; u++) map.push(i);
     i += ch.length;
   }
   map.push(text.length);
   return { text: folded, map: Int32Array.from(map) };
+}
+
+/** Memoized fold of one non-ASCII code point. Bounded so a hostile corpus cannot grow it without limit. */
+const FOLD_CHAR = new Map<string, string>();
+function foldChar(ch: string): string {
+  let out = FOLD_CHAR.get(ch);
+  if (out === undefined) {
+    out = [...ch.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')].map((c) => FOLD_MAP[c] ?? c).join('');
+    if (FOLD_CHAR.size >= 50_000) FOLD_CHAR.clear();
+    FOLD_CHAR.set(ch, out);
+  }
+  return out;
+}
+
+/** Same text as foldText(text).text, without building the offset map. */
+export function foldPlain(text: string): string {
+  return text.replace(/[A-Z]+|[^\x00-\x7f]+/g, (run) => {
+    if (run.charCodeAt(0) < 128) return run.toLowerCase();
+    let out = ''; for (const ch of run) out += foldChar(ch);
+    return out;
+  });
 }
 
 const TOKEN = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu;
@@ -525,10 +552,21 @@ export function tokenizeFolded(folded: string): { term: string; start: number; e
 export function queryTerms(query: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const { term } of tokenizeFolded(foldText(query).text)) {
+  for (const { term } of tokenizeFolded(foldPlain(query))) {
     if (term.length > 1 && !STOP_WORDS.has(term) && !seen.has(term)) { seen.add(term); out.push(term); }
   }
   return out;
+}
+
+/** Term counts of folded text, with the same filters as the tokenizeFolded loop, but no token objects. */
+export function countTerms(folded: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (let term of folded.match(TOKEN) ?? []) {
+    if (term.endsWith("'s") && term.length > 2) term = term.slice(0, -2);
+    if (term.length <= 1 || STOP_WORDS.has(term)) continue;
+    counts.set(term, (counts.get(term) ?? 0) + 1);
+  }
+  return counts;
 }
 
 export interface PreparedChunk { chunk: SourceChunk; folded: string; counts: Map<string, number> }
@@ -539,13 +577,9 @@ export function prepareSource(chunks: SourceChunk[]): PreparedSource {
   const vocab = new Set<string>();
   let chars = 0;
   const prepared: PreparedChunk[] = chunks.map((chunk) => {
-    const folded = foldText(chunk.text).text;
-    const counts = new Map<string, number>();
-    for (const { term } of tokenizeFolded(folded)) {
-      if (term.length <= 1 || STOP_WORDS.has(term)) continue;
-      counts.set(term, (counts.get(term) ?? 0) + 1);
-      vocab.add(term);
-    }
+    const folded = foldPlain(chunk.text);
+    const counts = countTerms(folded);
+    for (const term of counts.keys()) vocab.add(term);
     chars += chunk.text.length;
     return { chunk, folded, counts };
   });
@@ -694,13 +728,16 @@ async function loadChunks(projectDir: string, sourceId: string): Promise<SourceC
 
 /* --------------------------------------------------- prepared-chunk cache */
 
-export const SEARCH_CACHE_MAX_CHARS = 40_000_000;
+// ~13 bytes of retained heap per cached char (measured on 6.2M chars), so about 260 MB at this cap.
+export const SEARCH_CACHE_MAX_CHARS = 20_000_000;
 const prepared = new Map<string, { key: string; source: PreparedSource }>();
 let preparedChars = 0;
+// Bumped by every clear or forget. A load that started before a bump must not repopulate the cache.
+let cacheGeneration = 0;
 
 /** Prepared chunks for one source; rebuilt when the source's content key changes. Evicts oldest first. */
-async function preparedFor(projectDir: string, source: StorySource): Promise<PreparedSource> {
-  const id = `${projectDir}\u0000${source.id}`;
+async function preparedFor(projectDir: string, source: StorySource, generation: number): Promise<PreparedSource> {
+  const id = `${path.resolve(projectDir)}\u0000${source.id}`;
   const key = `${source.updatedAt}|${source.sourceHash}`;
   const hit = prepared.get(id);
   if (hit && hit.key === key) {
@@ -709,6 +746,7 @@ async function preparedFor(projectDir: string, source: StorySource): Promise<Pre
     return hit.source;
   }
   const built = prepareSource(await loadChunks(projectDir, source.id));
+  if (generation !== cacheGeneration) return built;
   // A concurrent search may have inserted an entry while we were loading.
   const stale = prepared.get(id);
   if (stale) {
@@ -728,7 +766,8 @@ async function preparedFor(projectDir: string, source: StorySource): Promise<Pre
 
 /** Drop one source's prepared chunks, or every source under a project directory. */
 export function forgetPreparedSources(projectDir: string, sourceId?: string): void {
-  const prefix = `${projectDir}\u0000`;
+  cacheGeneration += 1;
+  const prefix = `${path.resolve(projectDir)}\u0000`;
   const target = sourceId === undefined ? undefined : `${prefix}${sourceId}`;
   for (const [id, entry] of prepared) {
     if (target !== undefined ? id !== target : !id.startsWith(prefix)) continue;
@@ -738,6 +777,7 @@ export function forgetPreparedSources(projectDir: string, sourceId?: string): vo
 }
 
 export function clearSourceSearchCache(): void {
+  cacheGeneration += 1;
   prepared.clear();
   preparedChars = 0;
 }
@@ -760,6 +800,7 @@ export interface SourceSearchRequest {
  * on whole words, folded for case and diacritics.
  */
 export async function searchSources(projectDir: string, request: SourceSearchRequest): Promise<SourceSearchHit[]> {
+  const generation = cacheGeneration;
   const query = String(request.query ?? '');
   if (!queryTerms(query).length) return [];
 
@@ -776,7 +817,7 @@ export async function searchSources(projectDir: string, request: SourceSearchReq
     if (authorities && !authorities.has(source.authority)) continue;
     if (source.extractionStatus === 'failed' || source.extractionStatus === 'pending') continue;
     owners.push(source);
-    sets.push({ source: await preparedFor(projectDir, source), title: source.title });
+    sets.push({ source: await preparedFor(projectDir, source, generation), title: source.title });
   }
 
   return rankPrepared(sets, query, request.limit ?? 12).map((hit) => ({
@@ -795,8 +836,9 @@ export async function searchSources(projectDir: string, request: SourceSearchReq
 
 /** Resolve one chunk for citation display; proves the chunk actually exists. */
 export async function resolveChunk(projectDir: string, sourceId: string, chunkId: string): Promise<SourceCitation | null> {
+  const generation = cacheGeneration;
   const source = await readSource(projectDir, sourceId);
-  const chunk = (await preparedFor(projectDir, source)).chunks.find((c) => c.chunk.id === chunkId)?.chunk;
+  const chunk = (await preparedFor(projectDir, source, generation)).chunks.find((c) => c.chunk.id === chunkId)?.chunk;
   if (!chunk) return null;
   return {
     sourceId,
@@ -809,8 +851,9 @@ export async function resolveChunk(projectDir: string, sourceId: string, chunkId
 
 /** Full chunk text for context assembly. Returns null for unknown chunks. */
 export async function readSourceChunk(projectDir: string, sourceId: string, chunkId: string): Promise<SourceChunk | null> {
+  const generation = cacheGeneration;
   const source = await readSource(projectDir, sourceId);
-  return (await preparedFor(projectDir, source)).chunks.find((c) => c.chunk.id === chunkId)?.chunk ?? null;
+  return (await preparedFor(projectDir, source, generation)).chunks.find((c) => c.chunk.id === chunkId)?.chunk ?? null;
 }
 
 /** Rebuild every derived index from extracted text (backup restore path). */
