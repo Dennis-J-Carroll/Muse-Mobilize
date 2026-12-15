@@ -272,6 +272,10 @@ test('user scroll and selection survive return after desktop reflow', async ({ p
  const draft = page.locator('.pane-editor textarea.draft');
  await draft.fill(Array.from({ length: 180 }, (_, i) => `Paragraph ${i}. A long manuscript keeps its reading position.`).join('\n\n'));
  await page.getByRole('button', { name: /^Characters(?: |$)/ }).click();
+ // Opening restores the place saved at the click on the next animation frame. Frame callbacks
+ // run in the order they were requested, so waiting two frames here lets that restore finish
+ // first; otherwise a late frame moves the caret placed below back to where the click left it.
+ await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
  await draft.evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(15, 30, 'backward'); el.scrollTop = 0; });
  await draft.hover(); await page.mouse.wheel(0, 640);
  await expect.poll(() => draft.evaluate(el => el.scrollTop)).toBeGreaterThan(600);
