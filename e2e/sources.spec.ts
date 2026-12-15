@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { test, expect, openTool } from './fixtures';
 
 const NOTE_MD = {
@@ -76,4 +78,18 @@ test('delete removes a source from the list', async ({ page, projectId }) => {
   await page.getByRole('button', { name: '← All sources', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'amber-draft', exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'savair-notes', exact: true })).toBeVisible();
+});
+
+test('a damaged Sources list shows an alert and blocks imports instead of reading as empty', async ({ page, projectId }) => {
+  // Truncate the index the way a crash mid-write would; the server refuses to overwrite it.
+  const { settings } = await (await page.request.get('/api/settings')).json();
+  const indexPath = path.join(settings.workspaceRoot, `${projectId}.muse`, 'sources', 'index.json');
+  await mkdir(path.dirname(indexPath), { recursive: true });
+  await writeFile(indexPath, '{"version":1,"sources":[');
+
+  await openTool(page, 'Sources');
+  // The pane's banner (not the global error toast, which also has role=alert).
+  await expect(page.locator('p[role="alert"]').filter({ hasText: 'is damaged' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add Sources', exact: true })).toBeDisabled();
+  await expect(page.getByText('No sources yet', { exact: false })).toHaveCount(0);
 });
