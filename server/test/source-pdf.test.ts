@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { Worker } from 'node:worker_threads';
 import { importSource, readSourceText } from '../src/sources.js';
 
 /**
@@ -133,6 +134,39 @@ test('a decompression bomb is skipped, not expanded', async (t) => {
   });
   const { source } = await importSource(dir, { name: 'bomb.pdf', data: b64(pdf) });
   assert.ok((await readSourceText(dir, source.id)).includes('Safe page text'));
+});
+
+test('a stream with an unclosed "[" and many backslashes imports in linear time', async (t) => {
+  // Real case: a Google Docs PDF whose inflated font program holds "[" followed by runs of
+  // backslashes and no "] TJ". When the TJ pattern let a backslash match two ways, each
+  // backslash pair doubled the work, and the synchronous import froze the server.
+  // The import runs in a worker so a regression fails the test instead of hanging the run.
+  const dir = await projectFixture(t);
+  const hostile = Buffer.from('BT [' + '\\'.repeat(80) + ' ET', 'latin1');
+  const pdf = buildPdf(['Readable page after the hostile one.', ''], {
+    compress: true,
+    bodies: [Buffer.from(show('Readable page after the hostile one.'), 'latin1'), hostile],
+  });
+  const file = path.join(dir, 'hostile.pdf');
+  await fs.writeFile(file, pdf);
+  const sourcesUrl = new URL('../src/sources.ts', import.meta.url).href;
+  const worker = new Worker(
+    `const { workerData, parentPort } = require('node:worker_threads');
+     const fs = require('node:fs');
+     const { tsImport } = require('tsx/esm/api');
+     tsImport(workerData.sourcesUrl, __filename).then(async ({ importSource, readSourceText }) => {
+       const data = fs.readFileSync(workerData.file).toString('base64');
+       const { source } = await importSource(workerData.dir, { name: 'hostile.pdf', data });
+       parentPort.postMessage(await readSourceText(workerData.dir, source.id));
+     });`,
+    { eval: true, workerData: { sourcesUrl, file, dir } },
+  );
+  const text = await new Promise<string>((resolve, reject) => {
+    const timer = setTimeout(() => { void worker.terminate(); reject(new Error('PDF import did not finish within 10 s')); }, 10_000);
+    worker.once('message', (m) => { clearTimeout(timer); void worker.terminate(); resolve(String(m)); });
+    worker.once('error', (err) => { clearTimeout(timer); reject(err); });
+  });
+  assert.ok(text.includes('Readable page after the hostile one.'));
 });
 
 test('a deflate-compressed DOCX imports', async (t) => {

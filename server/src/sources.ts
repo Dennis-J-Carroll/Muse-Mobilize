@@ -314,7 +314,10 @@ function extractPdf(bytes: Buffer): ExtractedDoc {
   let paragraph = 0;
   for (const chunk of chunks) {
     let pageText = '';
-    const showRe = /\((?:\\.|[^\\()])*\)\s*Tj|\[((?:\\.|[^\]])*)\]\s*TJ/g;
+    // Each character class excludes the backslash, so an escape matches one way only. Letting
+    // "\\." and the class both take a backslash made unclosed "[" in binary streams backtrack
+    // exponentially and froze the synchronous import.
+    const showRe = /\((?:\\.|[^\\()])*\)\s*Tj|\[((?:\\.|[^\]\\])*)\]\s*TJ/g;
     let m: RegExpExecArray | null;
     while ((m = showRe.exec(chunk.text))) {
       const piece = m[0].endsWith('Tj')
