@@ -4,6 +4,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import zlib from 'node:zlib';
 import { safeJoin, ensureDir, exists } from './paths.js';
 import { ValidationError, DamagedStoreError } from './errors.js';
+import { runExtraction } from './extract-worker.js';
+import { extractPdf } from './pdf-extract.js';
 import { persistJson, serialized } from './json-store.js';
 import type {
   StorySource, SourceChunk, SourceSearchHit, SourceCitation, SourceLocation,
@@ -256,101 +258,8 @@ function extractDocx(bytes: Buffer): ExtractedDoc {
   return { text, status: 'ready', locations };
 }
 
-/**
- * FlateDecode streams are zlib-wrapped (RFC 1950); a few writers emit raw DEFLATE.
- * A truncated stream yields what it holds.
- */
-function inflatePdfStream(data: Buffer): Buffer {
-  const options = { maxOutputLength: MAX_INFLATED_BYTES, finishFlush: zlib.constants.Z_SYNC_FLUSH };
-  try { return zlib.inflateSync(data, options); } catch { return zlib.inflateRawSync(data, options); }
-}
-
-/**
- * PDF: extract text from uncompressed or Flate-compressed content streams.
- * Handles plain Tj/TJ operators; images and exotic encodings yield little
- * text and are reported honestly as `partial` (never silently OCR'd).
- */
-function extractPdf(bytes: Buffer): ExtractedDoc {
-  let pdf: string;
-  try { pdf = bytes.toString('latin1'); } catch { throw new Error('This PDF could not be read.'); }
-  if (!pdf.startsWith('%PDF')) throw new Error('This PDF could not be read: not a PDF file.');
-
-  const chunks: { page?: number; text: string }[] = [];
-  // Content streams, ordered by appearance. The lookbehind keeps "endstream" from matching.
-  const streamRe = /(?<![A-Za-z])stream(?:\r\n|\r|\n)?/g;
-  // Page numbers come from an incremental count, so each page marker is scanned once.
-  let pagesSeen = 0;
-  let scannedTo = 0;
-  let match: RegExpExecArray | null;
-  while ((match = streamRe.exec(pdf))) {
-    const start = match.index + match[0].length;
-    const end = pdf.indexOf('endstream', start);
-    if (end === -1) break;
-    // latin1 is one byte per character, so string indexes are byte offsets.
-    const raw = bytes.subarray(start, end);
-    streamRe.lastIndex = end + 'endstream'.length;
-    // Filter lookup uses this object's own dictionary, wherever the Filter key sits in it.
-    const head = pdf.slice(Math.max(0, match.index - 4096), match.index);
-    const dict = head.slice(Math.max(0, head.lastIndexOf('endobj')));
-    const flate = dict.includes('/FlateDecode');
-    let content: string;
-    if (flate) {
-      try { content = inflatePdfStream(raw).toString('latin1'); } catch { continue; }
-    } else {
-      content = raw.toString('latin1');
-    }
-    pagesSeen += (pdf.slice(scannedTo, match.index).match(/\/Type\s*\/Page[^s]/g) ?? []).length;
-    scannedTo = match.index;
-    chunks.push({ page: pagesSeen || undefined, text: content });
-  }
-
-  const decodePdfString = (s: string): string => s
-    .replace(/\\n/g, '\n').replace(/\\r/g, '\n').replace(/\\t/g, ' ')
-    .replace(/\\([()\\])/g, '$1')
-    .replace(/\\(\d{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
-
-  const lines: string[] = [];
-  const locations: ExtractedDoc['locations'] = [];
-  let paragraph = 0;
-  for (const chunk of chunks) {
-    let pageText = '';
-    // Each character class excludes the backslash, so an escape matches one way only. Letting
-    // "\\." and the class both take a backslash made unclosed "[" in binary streams backtrack
-    // exponentially and froze the synchronous import.
-    const showRe = /\((?:\\.|[^\\()])*\)\s*Tj|\[((?:\\.|[^\]\\])*)\]\s*TJ/g;
-    let m: RegExpExecArray | null;
-    while ((m = showRe.exec(chunk.text))) {
-      const piece = m[0].endsWith('Tj')
-        ? decodePdfString(/^\((.*)\)\s*Tj$/.exec(m[0])?.[1] ?? '')
-        : (m[1].match(/\((?:\\.|[^\\()])*\)/g) ?? []).map((s) => decodePdfString(s.slice(1, -1))).join('');
-      pageText += piece;
-      if (/(Tj|TJ)$/.test(m[0].trim())) pageText += '\n';
-    }
-    if (/\/Type\s*\/Page[^s]/.test(chunk.text) === false && pageText.trim() && chunks.length === 1) {
-      // single-page docs without page objects in streams
-    }
-    if (pageText.trim()) {
-      paragraph += 1;
-      lines.push(pageText.replace(/[ \t]+\n/g, '\n').trim());
-      locations.push({ paragraph, page: chunk.page });
-    }
-  }
-
-  const text = lines.join('\n\n').trim();
-  if (!text) {
-    return {
-      text: '', status: 'failed',
-      warning: 'Text extraction was limited. This may be a scanned PDF, or its text may use an encoding this importer cannot read. No searchable text was extracted.',
-      locations,
-    };
-  }
-  if (text.length < Math.max(200, bytes.length / 200)) {
-    return { text, status: 'partial', warning: 'Text extraction was limited. This may be a scanned PDF with little embedded text.', locations };
-  }
-  return { text, status: 'ready', locations };
-}
-
-function extractionFor(type: StorySource['sourceType']): ((bytes: Buffer) => ExtractedDoc) | null {
+/** PDF extraction lives in pdf-extract.ts; every extractor runs in a worker (extract-worker.ts). */
+export function extractionFor(type: StorySource['sourceType']): ((bytes: Buffer) => ExtractedDoc) | null {
   switch (type) {
     case 'markdown': return extractMarkdown;
     case 'text': return extractText;
@@ -480,14 +389,9 @@ async function importSourceLocked(projectDir: string, input: ImportSourceInput):
     chunkCount: 0,
   };
 
-  const extract = extractionFor(type);
-  let doc: ExtractedDoc;
-  try {
-    doc = extract ? extract(bytes) : { text: '', status: 'failed', warning: 'This file type has no extractor.', locations: [] };
-  } catch (err: any) {
-    // Parser failure must not corrupt the project: record, keep the original.
-    doc = { text: '', status: 'failed', warning: `This file could not be read: ${String(err?.message ?? err)}`, locations: [] };
-  }
+  // Extraction runs in a worker with a time limit; failures come back as a failed doc,
+  // so the original is always kept and the project is never corrupted.
+  const doc = await runExtraction(type, bytes);
 
   source.extractionStatus = doc.status;
   if (doc.warning) source.extractionWarning = doc.warning;
