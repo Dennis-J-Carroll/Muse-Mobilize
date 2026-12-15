@@ -88,8 +88,24 @@ test('phrase bonus outranks proximity bonus', () => {
   const hits = rankPrepared([{ source: set, title: 't' }], 'new moon');
   assert.equal(hits.length, 2);
   assert.equal(hits[0].chunk.id, 'P');
-  near(hits[0].score, 5.521651);
-  near(hits[1].score, 3.221651);
+  // idf(new) = idf(moon) = ln(1 + 2/3); S = their sum = 1.021651.
+  // P: S + coverage 1 + phrase (3.5 + 2S). Q: S + 1 + proximity (1.2 + 0.5S).
+  near(hits[0].score, 7.564954);
+  near(hits[1].score, 3.732477);
+});
+
+test('an exact phrase outranks a passage that only repeats its words', () => {
+  // Real case: a five-word line typed exactly ranked 4th, behind passages that said
+  // "dead" and "gods" many times. A flat phrase bonus could not keep up with IDF-weighted
+  // repeats, so the bonus now scales with the query's own rarity.
+  const set = prepareSource([
+    c('P', 'At the ford she said you mourn the dead gods and went back to her ledger.', 0),
+    c('R', 'The dead gods. The dead gods again. Mourn them, mourn them, mourn the gods, the dead gods.', 1),
+    ...Array.from({ length: 8 }, (_, k) => c('F' + k, 'the harbor bell rang over the water', 2 + k)),
+  ]);
+  const hits = rankPrepared([{ source: set, title: 't' }], 'you mourn the dead gods');
+  assert.equal(hits[0].chunk.id, 'P');
+  assert.equal(hits[1].chunk.id, 'R');
 });
 
 test('prefixVariants only returns longer words that start with a term of 4+ letters', () => {

@@ -652,6 +652,15 @@ export function rankPrepared(sets: { source: PreparedSource; title: string }[], 
   // Questions carry filler words; a chunk that answers them rarely repeats every term.
   const needed = terms.length <= 2 ? terms.length : Math.ceil(terms.length * 0.6);
 
+  // Phrase and proximity bonuses scale with the query's own rarity (S = sum of its IDFs).
+  // Repeats can lift a term's weight to 2.4 × idf, so a passage that only repeats the words
+  // can outscore a match by up to 1.4·S plus the proximity bonus. A phrase bonus of
+  // 3.5 + 2·S always beats that, so an exact phrase outranks any passage that only
+  // repeats its words.
+  const rarity = idf.reduce((sum, x) => sum + x, 0);
+  const PHRASE_BONUS = 3.5 + 2 * rarity;
+  const PROXIMITY_BONUS = 1.2 + 0.5 * rarity;
+
   // Pass 2: score candidates.
   const scored: { cand: Cand; score: number }[] = [];
   for (const cand of cands) {
@@ -662,7 +671,7 @@ export function rankPrepared(sets: { source: PreparedSource; title: string }[], 
     score += matched / terms.length;
     if (terms.length > 1) {
       const flat = cand.pc.folded.replace(/\s+/g, ' ');
-      if (phraseAtBoundary(flat, flatQuery)) score += 3.5;
+      if (phraseAtBoundary(flat, flatQuery)) score += PHRASE_BONUS;
       else if (matched === terms.length) {
         const tokens = tokenizeFolded(cand.pc.folded);
         const starts: number[] = [];
@@ -672,7 +681,7 @@ export function rankPrepared(sets: { source: PreparedSource; title: string }[], 
           if (tok) starts.push(tok.start);
           else complete = false;
         });
-        if (complete && starts.length && Math.max(...starts) - Math.min(...starts) < 160) score += 1.2;
+        if (complete && starts.length && Math.max(...starts) - Math.min(...starts) < 160) score += PROXIMITY_BONUS;
       }
     }
     scored.push({ cand, score });
