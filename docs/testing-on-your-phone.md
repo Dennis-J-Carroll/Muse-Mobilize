@@ -26,9 +26,16 @@ the browser experience is comfortable.
    server when you finish. For normal computer-only frontend access, use
    `npm run dev` again.
 
-`dev:phone` enables Vite's LAN listener only for that run. Both processes stop
-if either exits. The browser uses Vite's existing `/api` proxy; you do not need
-to configure API URLs or provider keys on your phone.
+`dev:phone` enables Vite's LAN listener only for that run. The runtime API still
+listens on 127.0.0.1 only; the phone reaches it through Vite's existing `/api`
+proxy, so you do not need to configure API URLs or provider keys on your phone.
+Both processes stop if either exits. While `dev:phone` runs, anyone on the same
+Wi-Fi can open Muse at that Network URL.
+
+The API refuses requests addressed to any domain name other than localhost (a
+guard against DNS rebinding). Phone access works because it uses the computer's
+IP address. If you deliberately serve Muse under another name, set
+`MUSE_ALLOWED_HOSTS=name1,name2` for the runtime.
 
 ## Data and access
 

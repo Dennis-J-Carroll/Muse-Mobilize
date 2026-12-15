@@ -399,6 +399,8 @@ export interface SourceSearchHit {
   snippet: string;
   location: SourceLocation;
   retrievalMethod: 'lexical';
+  /** Original-text words that matched, e.g. "Søren" for a query of "Soren". */
+  matchedTerms?: string[];
 }
 
 export interface SourceCitation {
@@ -452,7 +454,7 @@ export interface Consultation {
 }
 
 export interface AgentRun {
-  contextReceipt?: { policyRevision?: string; records: { kind: string; id: string; sha256: string; trimmed: boolean }[]; sharedExcerpt?: boolean };
+  contextReceipt?: { policyRevision?: string; records: { kind: string; id: string; chunkId?: string; sha256: string; trimmed: boolean }[]; sharedExcerpt?: boolean };
   runId: string;
   agentId: string;
   agentName: string;

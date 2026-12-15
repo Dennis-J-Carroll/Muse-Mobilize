@@ -8,6 +8,7 @@ import type { Thread, ThreadAuthor, ThreadMessage, ThreadStore } from '../../sha
 import { connectionTarget, readConnections, requireTarget } from './connections.js';
 import { safeJoin } from './paths.js';
 import { persistJson, serialized } from './json-store.js';
+import { ValidationError, DamagedStoreError } from './errors.js';
 
 /** A write based on a stale `updatedAt`; the route maps this to HTTP 409. */
 export class ThreadConflictError extends Error { readonly status = 409; }
@@ -54,7 +55,7 @@ export async function readThreads(dir: string): Promise<ThreadStore> {
   try {
     return validateStore(JSON.parse(raw));
   } catch (error) {
-    throw new Error(`Invalid threads store at ${file}: ${(error as Error).message}`, { cause: error });
+    throw new DamagedStoreError(`Invalid threads store at ${file}: ${(error as Error).message}`, { cause: error });
   }
 }
 
@@ -67,14 +68,14 @@ const mutate = <T>(dir: string, operation: (store: ThreadStore) => Promise<T> | 
   });
 
 function noteText(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) throw new Error('A note cannot be empty');
-  if (value.trim().length > THREAD_TEXT_MAX) throw new Error(`A note can be at most ${THREAD_TEXT_MAX} characters`);
+  if (typeof value !== 'string' || !value.trim()) throw new ValidationError('A note cannot be empty');
+  if (value.trim().length > THREAD_TEXT_MAX) throw new ValidationError(`A note can be at most ${THREAD_TEXT_MAX} characters`);
   return value.trim();
 }
 
 function findThread(store: ThreadStore, id: string): Thread {
   const thread = store.threads.find((item) => item.id === id);
-  if (!thread) throw new Error(`No such thread: ${id}`);
+  if (!thread) throw new ValidationError(`No such thread: ${id}`, 'not_found');
   return thread;
 }
 
@@ -94,20 +95,20 @@ interface ConnectionInput { tagIds?: unknown; links?: unknown }
 async function checkedConnections(dir: string, own: ConnectionTarget, existing: Thread | undefined, input: ConnectionInput): Promise<{ tagIds?: string[]; links?: ConnectionTarget[] }> {
   const out: { tagIds?: string[]; links?: ConnectionTarget[] } = {};
   if (input.tagIds !== undefined) {
-    if (!Array.isArray(input.tagIds) || input.tagIds.some((id) => typeof id !== 'string')) throw new Error('tagIds must be a list of tag ids');
+    if (!Array.isArray(input.tagIds) || input.tagIds.some((id) => typeof id !== 'string')) throw new ValidationError('tagIds must be a list of tag ids');
     const wanted = [...new Set(input.tagIds as string[])];
-    if (wanted.length > THREAD_TAG_MAX) throw new Error(`A note can have at most ${THREAD_TAG_MAX} tags`);
+    if (wanted.length > THREAD_TAG_MAX) throw new ValidationError(`A note can have at most ${THREAD_TAG_MAX} tags`);
     const known = new Set((await readConnections(dir).catch(() => ({ tags: [] as { id: string }[] }))).tags.map((tag) => tag.id));
     const had = new Set(existing?.tagIds ?? []);
     const kept: string[] = [];
     for (const id of wanted) {
       if (known.has(id)) kept.push(id);
-      else if (!had.has(id)) throw new Error(`No such tag: ${id}`); // new and unknown: refuse; held before and gone: drop
+      else if (!had.has(id)) throw new ValidationError(`No such tag: ${id}`, 'not_found'); // new and unknown: refuse; held before and gone: drop
     }
     if (kept.length) out.tagIds = kept;
   }
   if (input.links !== undefined) {
-    if (!Array.isArray(input.links)) throw new Error('links must be a list of cards');
+    if (!Array.isArray(input.links)) throw new ValidationError('links must be a list of cards');
     const seen = new Set<string>();
     const wanted: ConnectionTarget[] = [];
     for (const item of input.links) {
@@ -115,10 +116,10 @@ async function checkedConnections(dir: string, own: ConnectionTarget, existing: 
       const key = `${target.kind}:${target.id}`;
       if (!seen.has(key)) { seen.add(key); wanted.push(target); }
     }
-    if (wanted.length > THREAD_LINK_MAX) throw new Error(`A note can link at most ${THREAD_LINK_MAX} cards`);
+    if (wanted.length > THREAD_LINK_MAX) throw new ValidationError(`A note can link at most ${THREAD_LINK_MAX} cards`);
     const had = new Set((existing?.links ?? []).map((item) => `${item.kind}:${item.id}`));
     for (const target of wanted) {
-      if (sameTarget(target, own)) throw new Error('A note cannot link to its own card');
+      if (sameTarget(target, own)) throw new ValidationError('A note cannot link to its own card');
       if (!had.has(`${target.kind}:${target.id}`)) await requireTarget(dir, target);
     }
     if (wanted.length) out.links = wanted;
@@ -129,7 +130,7 @@ async function checkedConnections(dir: string, own: ConnectionTarget, existing: 
 export function setConnections(dir: string, threadId: string, input: ConnectionInput & { expectedUpdatedAt?: string }): Promise<Thread> {
   return mutate(dir, async (store) => {
     const thread = findThread(store, threadId);
-    if (thread.trashedAt) throw new Error('Restore this note before editing it');
+    if (thread.trashedAt) throw new ValidationError('Restore this note before editing it');
     guard(thread, input.expectedUpdatedAt);
     const next = await checkedConnections(dir, thread.target, thread, input);
     if (input.tagIds !== undefined) { if (next.tagIds) thread.tagIds = next.tagIds; else delete thread.tagIds; }
@@ -150,9 +151,9 @@ export async function createThread(dir: string, input: { target: ConnectionTarge
   const meta = await requireTarget(dir, target);
   let anchor: PassageAnchor | undefined;
   if (input.range !== undefined) {
-    if (target.kind !== 'document') throw new Error('Passage notes are only supported on documents');
+    if (target.kind !== 'document') throw new ValidationError('Passage notes are only supported on documents');
     const range = input.range as { start: number; end: number; quote: string };
-    if (!meta || !range || typeof range.quote !== 'string') throw new Error('Passage note requires the selected quote');
+    if (!meta || !range || typeof range.quote !== 'string') throw new ValidationError('Passage note requires the selected quote');
     const content = await fs.readFile(safeJoin(dir, meta.path), 'utf8');
     anchor = makePassageAnchor(content, range.start, range.end, range.quote);
   }
@@ -175,7 +176,7 @@ export async function addMessage(
   const text = input.author.kind === 'user' ? noteText(input.text) : String(input.text ?? '');
   return mutate(dir, (store) => {
     const thread = findThread(store, threadId);
-    if (thread.trashedAt) throw new Error('Restore this note before replying');
+    if (thread.trashedAt) throw new ValidationError('Restore this note before replying');
     guard(thread, input.expectedUpdatedAt);
     const now = new Date().toISOString();
     const message: ThreadMessage = { id: randomUUID(), author: input.author, text, createdAt: now };
@@ -191,8 +192,8 @@ export function editMessage(dir: string, threadId: string, messageId: string, in
     const thread = findThread(store, threadId);
     guard(thread, input.expectedUpdatedAt);
     const message = thread.messages.find((item) => item.id === messageId);
-    if (!message) throw new Error(`No such message: ${messageId}`);
-    if (message.author.kind !== 'user') throw new Error('Only your own notes can be edited');
+    if (!message) throw new ValidationError(`No such message: ${messageId}`, 'not_found');
+    if (message.author.kind !== 'user') throw new ValidationError('Only your own notes can be edited');
     message.text = text;
     message.editedAt = new Date().toISOString();
     touch(thread);
@@ -204,10 +205,10 @@ export function editMessage(dir: string, threadId: string, messageId: string, in
 export function addMuseMessage(dir: string, threadId: string, input: { agentId: string; text: string; failed?: boolean; replacingMessageId?: string }): Promise<Thread> {
   return mutate(dir, (store) => {
     const thread = findThread(store, threadId);
-    if (thread.trashedAt) throw new Error('Restore this note before replying');
+    if (thread.trashedAt) throw new ValidationError('Restore this note before replying');
     if (input.replacingMessageId !== undefined) {
       const index = thread.messages.findIndex((item) => item.id === input.replacingMessageId);
-      if (index === -1 || thread.messages[index].state !== 'failed') throw new Error('Only a failed Muse reply can be replaced');
+      if (index === -1 || thread.messages[index].state !== 'failed') throw new ValidationError('Only a failed Muse reply can be replaced');
       thread.messages.splice(index, 1);
     }
     thread.messages.push({
@@ -220,7 +221,7 @@ export function addMuseMessage(dir: string, threadId: string, input: { agentId: 
 }
 
 export function setStatus(dir: string, threadId: string, status: 'open' | 'resolved', expectedUpdatedAt?: string): Promise<Thread> {
-  if (status !== 'open' && status !== 'resolved') return Promise.reject(new Error('status must be open or resolved'));
+  if (status !== 'open' && status !== 'resolved') return Promise.reject(new ValidationError('status must be open or resolved'));
   return mutate(dir, (store) => {
     const thread = findThread(store, threadId);
     guard(thread, expectedUpdatedAt);
@@ -242,12 +243,12 @@ export function setTrashed(dir: string, threadId: string, trashed: boolean, expe
 
 export function mergeThreads(dir: string, ids: string[]): Promise<Thread> {
   const unique = [...new Set(ids)];
-  if (unique.length < 2) return Promise.reject(new Error('Combine needs at least two notes'));
+  if (unique.length < 2) return Promise.reject(new ValidationError('Combine needs at least two notes'));
   return mutate(dir, (store) => {
     const picked = unique.map((id) => findThread(store, id));
-    if (picked.some((thread) => thread.trashedAt)) throw new Error('Restore trashed notes before combining');
-    if (!picked.every((thread) => sameTarget(thread.target, picked[0].target))) throw new Error('Combine works within one card');
-    if (!picked.every((thread) => samePassage(thread.anchor, picked[0].anchor))) throw new Error('Combine works within one passage');
+    if (picked.some((thread) => thread.trashedAt)) throw new ValidationError('Restore trashed notes before combining');
+    if (!picked.every((thread) => sameTarget(thread.target, picked[0].target))) throw new ValidationError('Combine works within one card');
+    if (!picked.every((thread) => samePassage(thread.anchor, picked[0].anchor))) throw new ValidationError('Combine works within one passage');
     picked.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
     const [primary, ...rest] = picked;
     primary.messages = mergeThreadMessages(picked);
@@ -267,7 +268,7 @@ export function mergeThreads(dir: string, ids: string[]): Promise<Thread> {
 export function deleteForever(dir: string, threadId: string): Promise<void> {
   return mutate(dir, (store) => {
     const thread = findThread(store, threadId);
-    if (!thread.trashedAt) throw new Error('Move the note to trash first');
+    if (!thread.trashedAt) throw new ValidationError('Move the note to trash first');
     store.threads = store.threads.filter((item) => item.id !== threadId);
   });
 }

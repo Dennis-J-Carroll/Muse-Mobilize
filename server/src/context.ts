@@ -44,7 +44,7 @@ async function retrieveSourceSections(
   selection: Selection | null | undefined,
   sourceIds?: string[],
   budget = SOURCE_QUERY_BUDGET,
-): Promise<{ body: string; citations: SourceCitation[]; used: number } | null> {
+): Promise<{ body: string; citations: SourceCitation[]; used: number; records: { sourceId: string; chunkId: string; sha256: string }[] } | null> {
   // The writer's question drives retrieval; a selection without a question
   // adds its own words so "check this passage" still finds related material.
   const query = [question, selection?.text?.slice(0, 400) ?? ''].join(' ').trim();
@@ -53,6 +53,7 @@ async function retrieveSourceSections(
   const hits = await searchSources(dir, { query, limit: 6, sourceIds });
   if (!hits.length) return null;
   const citations: SourceCitation[] = [];
+  const records: { sourceId: string; chunkId: string; sha256: string }[] = [];
   const parts: string[] = [];
   let used = 0;
   for (const hit of hits) {
@@ -66,6 +67,8 @@ async function retrieveSourceSections(
     if (used + part.length + 2 > budget) continue;
     used += part.length + 2;
     parts.push(part);
+    // Hash the chunk itself (= SourceChunk.hash) so a receipt can be checked against the stored chunk.
+    records.push({ sourceId: hit.sourceId, chunkId: hit.chunkId, sha256: createHash('sha256').update(chunk.text).digest('hex') });
     citations.push({
       sourceId: hit.sourceId,
       title: hit.title,
@@ -75,7 +78,7 @@ async function retrieveSourceSections(
     });
   }
   if (!parts.length) return null;
-  return { body: parts.join('\n\n'), citations, used };
+  return { body: parts.join('\n\n'), citations, used, records };
 }
 
 function clip(text: string, max = SECTION_BUDGET): string {
@@ -282,7 +285,7 @@ async function buildAssignedContext(projectId: string, agent: AgentDef, opts: { 
   if (sources) {
     sections.push({ name: 'sources', body: sources.body }); spent += sources.body.length;
     summary.push(`${sources.citations.length} retrieved source passages`);
-    for (const citation of sources.citations) receipt.records.push({ kind: 'source', id: citation.sourceId, sha256: createHash('sha256').update(sources.body).digest('hex'), trimmed: false });
+    for (const record of sources.records) receipt.records.push({ kind: 'source', id: record.sourceId, chunkId: record.chunkId, sha256: record.sha256, trimmed: false });
   }
   let omitted = 0;
   for (const record of granted) {

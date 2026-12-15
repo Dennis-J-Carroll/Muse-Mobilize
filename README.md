@@ -57,6 +57,8 @@ These two views use a sample project and an offline example response.
 
 ## Run it
 
+**Requirements:** Node 22 or newer. The repo's `.nvmrc` pins 22, so `nvm use` picks it up. On older Node, `npm run dev`, `build`, `test`, and `test:browser` stop with a one-line message instead of failing later. The runtime API listens on 127.0.0.1 only, including during `npm run dev:phone`: the phone talks to Vite's dev server, which listens on your network and forwards `/api` to the runtime. That forward has no login, so while phone testing runs, anyone on the same Wi-Fi can reach your projects — use it only on a network you trust and stop it when you are done. The API also refuses requests addressed to any domain name other than localhost (a guard against DNS rebinding); set `MUSE_ALLOWED_HOSTS=name1,name2` if you deliberately serve it under another name.
+
 ```bash
 npm install
 npm run dev
@@ -174,7 +176,7 @@ Run the touch-enabled checks with `npm run test:browser -- e2e/mobile.spec.ts`.
 
 To test on your own phone, stop any existing `npm run dev`, run
 `npm run dev:phone`, and open the terminal's **Network** URL in Safari or Chrome
-on the same trusted Wi-Fi. Keep the computer running. This serves the existing
+on the same trusted Wi-Fi. Keep the computer running. While `dev:phone` runs, anyone on the same Wi-Fi can open Muse at that Network URL. This serves the existing
 web app; Expo Go is not needed. See [phone testing steps](docs/testing-on-your-phone.md)
 for setup, troubleshooting, and the hands-on checklist.
 

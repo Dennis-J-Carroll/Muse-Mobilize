@@ -15,6 +15,7 @@ import type {
   ProviderCheckResult, ProviderStatus, Region, Scene, SceneBoard, SceneStatus, SceneTheme, Selection, SettingsView, StoryImage, WorkspaceDef, WorldMap, WorldProfile,
 } from './types';
 import type { StorySource, SourceSearchHit, SourceClassification, SourceAuthority } from './sources';
+import { SOURCE_TOO_LARGE_MESSAGE, sourceFileTooLarge } from './sources';
 
 interface DocState {
   content: string;
@@ -66,6 +67,7 @@ interface State {
   plotFocusNodeId: string | null;
   sceneFocusId: string | null;
   sources: StorySource[] | null;
+  sourcesLoadError: { code?: string; message: string } | null;
   sourceHits: SourceSearchHit[] | null;
   sourceHitsFor: string | null;
   sourcesBusy: boolean;
@@ -247,6 +249,7 @@ export const useStore = create<State>((set, get) => ({
   plotFocusNodeId: null,
   sceneFocusId: null,
   sources: null,
+  sourcesLoadError: null,
   sourceHits: null,
   sourceHitsFor: null,
   sourcesBusy: false,
@@ -317,6 +320,7 @@ export const useStore = create<State>((set, get) => ({
   plotFocusNodeId: null,
   sceneFocusId: null,
   sources: null,
+  sourcesLoadError: null,
   sourceHits: null,
   sourceHitsFor: null,
   sourcesBusy: false, selection: null, error: null });
@@ -1356,10 +1360,13 @@ export const useStore = create<State>((set, get) => ({
     try {
       const { sources } = await api.sources(s.project.id);
       if (get().project !== s.project || projectSession !== session) return;
-      set({ sources });
+      set({ sources, sourcesLoadError: null });
     } catch (err: any) {
       if (get().project !== s.project || projectSession !== session) return;
-      set({ error: `Could not load sources: ${err.message}` });
+      set({
+        error: `Could not load sources: ${err.message}`,
+        sourcesLoadError: { code: err.code, message: err.message },
+      });
     }
   },
 
@@ -1367,6 +1374,7 @@ export const useStore = create<State>((set, get) => ({
     const session = projectSession;
     const s = get();
     if (!s.project) return null;
+    if (sourceFileTooLarge(file)) { set({ error: `“${file.name}”: ${SOURCE_TOO_LARGE_MESSAGE}` }); return null; }
     set({ sourcesBusy: true });
     try {
       const { source, duplicate } = await api.importSource(s.project.id, file, meta);
