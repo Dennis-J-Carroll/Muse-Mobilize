@@ -13,6 +13,7 @@ import { CardThreadHost } from './components/CardThread';
 import { RecoveryPanel } from './useRecoverableDraft';
 import { ProjectBackups } from './components/ProjectBackups';
 import { NewStoryForm } from './components/NewStoryForm';
+import { openReferenceEditor } from './panes/ReferencesPane';
 import { ProjectTools, type ProjectTool } from './components/ProjectTools';
 import { dismissFocusLayer } from './focusLayers';
 import { useWritingView } from './writingView';
@@ -58,9 +59,33 @@ export default function App() {
   const sidebarCollapsed = useWritingView((s) => s.sidebarCollapsed);
   const headerCollapsed = useWritingView((s) => s.headerCollapsed);
 
+  const bootstrapStarted = useRef(false);
   useEffect(() => {
+    if (bootstrapStarted.current) return;
+    bootstrapStarted.current = true;
     void useStore.getState().bootstrap();
   }, []);
+
+  const vortexReturnHandled = useRef(false);
+  useEffect(() => {
+    if (!ready || vortexReturnHandled.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const projectId = params.get('museProject');
+    const referenceId = params.get('museReference');
+    if (!projectId || !referenceId) return;
+    vortexReturnHandled.current = true;
+    void (async () => {
+      const store = useStore.getState();
+      if (store.project?.id !== projectId) await store.openProject(projectId);
+      if (useStore.getState().project?.id !== projectId) return;
+      useStore.getState().openPane('references', { title: 'Reference Board', region: 'main', focus: true });
+      await useStore.getState().loadReferences();
+      const reference = useStore.getState().references?.items.find((item) => item.id === referenceId);
+      if (reference) openReferenceEditor(reference);
+      params.delete('museProject'); params.delete('museReference');
+      window.history.replaceState(null, '', `${window.location.pathname}${params.size ? `?${params}` : ''}${window.location.hash}`);
+    })();
+  }, [ready]);
 
   useEffect(() => {
     if (focusPaneId && !writingFocused) useWritingView.getState().focus(null);

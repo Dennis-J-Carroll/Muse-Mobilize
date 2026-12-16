@@ -113,7 +113,7 @@ survive. Repeated imports create separate Studio project slots. The portable
 edition limit is 64 MiB, separate from full-project recovery capacity.
 See [Story Studio editions](docs/story-studio-editions-contract.md).
 
-**Vortex comic pages** enter the open project through **Reference Board → Import Vortex page**. Choose a `.vortex-muse.json` package exported from Vortex, inspect its preview, then pin it. Muse saves the finished image and a lettering/provenance transcript as a reference. The editable comic page remains in Vortex; this import does not create a Muse adaptation project.
+**Vortex comic pages** enter the open project through **Reference Board → Import Vortex page**. Choose a `.vortex-muse.json` package, inspect its preview, then pin it. Version 2 packages keep panel art, layout, and lettering positions with the finished image. Each image reference has **Edit in Vortex**: the local server opens that exact page in a new tab; **Save back to Muse** updates the same reference, keeps its prior preview, and returns to its editor. Older packages and ordinary images open as one flat panel; lettering already inside that image cannot be moved. The edit link needs a Vortex checkout beside Muse (`../Vortex/Vortex.html`), or `MUSE_VORTEX_HTML_PATH` set to its absolute path. This remains a reference workflow, not a Muse adaptation project.
 Vortex writing can enter separately as Markdown through **Sources**.
 
 The original blue, mist, sage, and sand palette now has an etched-glass treatment:

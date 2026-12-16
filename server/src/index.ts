@@ -7,6 +7,7 @@ import { CONFIG_DIR } from './paths.js';
 import { historyStatus, recordEdit, recordRejectable, restoreEdit, withProjectEdit } from './history.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import {
   listProjects, createProject, readManifest, readDocument, writeDocument, createDocument,
@@ -24,6 +25,7 @@ import { createScene, createSceneTheme, readScenes, updateScene, updateSceneThem
 import { imageAssetPath, managedImageFileName, saveImageAsset } from './assets.js';
 import { createReference, deleteReference, readReferences, updateReference } from './references.js';
 import { importVortexPage } from './vortexImport.js';
+import { openVortexPage, removeVortexSource, saveVortexRevision } from './vortexRoundTrip.js';
 import { deleteOrphanedImages } from './imageGc.js';
 import { readGoals, writeGoals } from './goals.js';
 import { readPremise, writePremise, PREMISE_WORKING_MAX } from './premise.js';
@@ -81,10 +83,11 @@ async function editScope(req: express.Request): Promise<{ label: string; paths: 
   const kind = route.split('/')[0];
   if (kind === 'tickets') return null;
   const verb = req.method === 'DELETE' ? 'Remove' : req.method === 'POST' ? 'Add' : 'Edit';
-  if (route === 'references/vortex-import') return { label: 'Import Vortex comic page', paths: ['references/references.json', 'assets'] };
+  if (route === 'references/vortex-import') return { label: 'Import Vortex comic page', paths: ['references', 'assets'] };
+  if (route === 'references/:referenceId/vortex-save') return { label: 'Save Vortex comic revision', paths: ['references', 'assets'] };
   // Only a media node delete can touch an asset file (deleteOrphanedImages/deleteOrphanedMedia);
   // a media edge delete never does, so it's excluded from the 'assets' undo scope.
-  if (stores[kind]) return { label: `${verb} ${kind === 'canon' ? 'story card' : kind === 'world-map' ? 'atlas background' : kind === 'media' ? 'canvas placement' : kind}`, paths: [stores[kind], ...((kind === 'references' && req.method === 'DELETE') || kind === 'world-map' || (kind === 'media' && req.method === 'DELETE' && route.endsWith('/nodes/:nodeId')) ? ['assets'] : [])] };
+  if (stores[kind]) return { label: `${verb} ${kind === 'canon' ? 'story card' : kind === 'world-map' ? 'atlas background' : kind === 'media' ? 'canvas placement' : kind}`, paths: [stores[kind], ...((kind === 'references' && req.method === 'DELETE') || kind === 'world-map' || (kind === 'media' && req.method === 'DELETE' && route.endsWith('/nodes/:nodeId')) ? ['assets'] : []), ...(kind === 'references' && req.method === 'DELETE' ? ['references/vortex'] : [])] };
   if (route === 'documents/:docId' || route === 'patches/apply') {
     const doc = await readDocument(req.params.id, req.params.docId ?? req.body?.documentId);
     return { label: route === 'patches/apply' ? 'Accept suggested edit' : `Write ${doc.meta.title}`, paths: [doc.meta.path] };
@@ -157,6 +160,9 @@ app.post('/api/projects/:id/sources', express.json({ limit: '34mb' }), wrap(asyn
   });
   res.json({ source, duplicate });
 }));
+// Editable page sources can contain several original panel images.
+app.use('/api/projects/:id/references/vortex-import', express.json({ limit: '40mb' }));
+app.use('/api/projects/:id/references/:referenceId/vortex-save', express.json({ limit: '40mb' }));
 app.use(express.json({ limit: '8mb' }));
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, ...(process.env.MUSE_INSTANCE_ID ? { instance: process.env.MUSE_INSTANCE_ID } : {}) }));
@@ -536,6 +542,16 @@ app.put('/api/projects/:id/scenes/:sceneId', wrap(async (req, res) => {
 
 /* -------------------------------------------------------------- references */
 
+app.get('/api/vortex/editor', wrap(async (req, res) => {
+  const projectId = String(req.query.project ?? '');
+  const referenceId = String(req.query.reference ?? '');
+  if (!/^[a-z0-9-]{1,100}$/i.test(projectId) || !/^[a-f0-9-]{36}$/i.test(referenceId)) throw new Error('Valid Muse page link required.');
+  await openVortexPage(await projectDir(projectId), referenceId);
+  const defaultVortex = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../Vortex/Vortex.html');
+  const html = await fs.readFile(process.env.MUSE_VORTEX_HTML_PATH || defaultVortex, 'utf8');
+  res.type('html').set('cache-control', 'no-store').send(html);
+}));
+
 app.get('/api/projects/:id/references', wrap(async (req, res) => {
   res.json({ references: await readReferences(await projectDir(req.params.id)) });
 }));
@@ -551,6 +567,18 @@ app.post('/api/projects/:id/references/vortex-import', wrap(async (req, res) => 
   const dir = await projectDir(req.params.id);
   const result = await importVortexPage(dir, req.params.id, req.body ?? {});
   if (!result.duplicate) await emit(dir, 'reference.created', { referenceId: result.reference.id, kind: 'image', title: result.reference.title });
+  else if (result.upgraded) await emit(dir, 'reference.updated', { referenceId: result.reference.id, kind: 'image', title: result.reference.title });
+  res.json(result);
+}));
+
+app.get('/api/projects/:id/references/:referenceId/vortex-edit', wrap(async (req, res) => {
+  res.json(await openVortexPage(await projectDir(req.params.id), req.params.referenceId));
+}));
+
+app.post('/api/projects/:id/references/:referenceId/vortex-save', wrap(async (req, res) => {
+  const dir = await projectDir(req.params.id);
+  const result = await saveVortexRevision(dir, req.params.id, req.params.referenceId, req.body ?? {});
+  await emit(dir, 'reference.updated', { referenceId: result.reference.id, kind: 'image', title: result.reference.title });
   res.json(result);
 }));
 
@@ -564,6 +592,7 @@ app.put('/api/projects/:id/references/:referenceId', wrap(async (req, res) => {
 app.delete('/api/projects/:id/references/:referenceId', wrap(async (req, res) => {
   const dir = await projectDir(req.params.id);
   const removed = await deleteReference(dir, req.params.referenceId);
+  await removeVortexSource(dir, req.params.referenceId);
   const candidateFileNames = removed.images.flatMap((image) => {
     const fileName = managedImageFileName(image.src);
     return fileName ? [fileName] : [];

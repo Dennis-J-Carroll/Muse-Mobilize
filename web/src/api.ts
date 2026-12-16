@@ -181,7 +181,7 @@ export const api = {
 
   references: (id: string) => req<{ references: ReferenceStore }>(`/api/projects/${id}/references`),
   importVortexPage: (id: string, transfer: VortexPageTransfer) =>
-    req<{ reference: StoryReference; duplicate: boolean }>(`/api/projects/${id}/references/vortex-import`, { method: 'POST', body: JSON.stringify(transfer) }),
+    req<{ reference: StoryReference; duplicate: boolean; upgraded?: boolean }>(`/api/projects/${id}/references/vortex-import`, { method: 'POST', body: JSON.stringify(transfer) }),
   createReference: (id: string, body: Omit<StoryReference, 'id' | 'createdAt' | 'updatedAt'>) =>
     req<{ reference: StoryReference }>(`/api/projects/${id}/references`, { method: 'POST', body: JSON.stringify(body) }),
   updateReference: (id: string, referenceId: string, patch: Partial<Omit<StoryReference, 'id' | 'createdAt' | 'updatedAt'>>) =>

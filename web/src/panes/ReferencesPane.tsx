@@ -144,7 +144,7 @@ function VortexImportDrawer({ onClose }: { onClose: () => void }) {
     setTransfer(null);
     setError('');
     if (!file) return;
-    if (file.size > 8 * 1024 * 1024) { setError('Vortex package exceeds 8 MB.'); return; }
+    if (file.size > 40 * 1024 * 1024) { setError('Vortex package exceeds 40 MB.'); return; }
     try { setTransfer(parseVortexPageTransfer(JSON.parse(await file.text()))); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not read Vortex package.'); }
   };
@@ -157,7 +157,7 @@ function VortexImportDrawer({ onClose }: { onClose: () => void }) {
       const result = await api.importVortexPage(project.id, transfer);
       if (useStore.getState().project?.id === project.id) {
         await useStore.getState().loadReferences();
-        useStore.setState({ notice: result.duplicate ? 'Vortex page already pinned to references.' : `${result.reference.title} imported from Vortex.` });
+        useStore.setState({ notice: result.upgraded ? 'Editable Vortex source added to the existing page.' : result.duplicate ? 'Vortex page already pinned to references.' : `${result.reference.title} imported from Vortex.` });
       }
       onClose();
     } catch (cause) {
@@ -167,13 +167,14 @@ function VortexImportDrawer({ onClose }: { onClose: () => void }) {
   return <section className="story-drawer reference-drawer">
     <header><div><span>Vortex handoff</span><h2>Import comic page</h2></div><button type="button" aria-label="Close Vortex import" disabled={busy} onClick={onClose}>×</button></header>
     <div className="story-drawer-scroll">
-      <p>Choose a <code>.vortex-muse.json</code> package. Muse will pin its finished page and lettering transcript to <strong>{project?.name ?? 'the open project'}</strong>. Edit the original page in Vortex.</p>
+      <p>Choose a <code>.vortex-muse.json</code> package. Muse will pin its finished page to <strong>{project?.name ?? 'the open project'}</strong>. New packages also keep editable page source for later Vortex edits.</p>
       <label>Vortex package<input type="file" accept=".json,.vortex-muse.json,application/json" disabled={busy} onChange={(event) => void choose(event.target.files?.[0])} /></label>
       {error && <p role="alert">{error}</p>}
       {transfer && <div className="vortex-import-preview">
         <img src={`data:${transfer.image.mimeType};base64,${transfer.image.data}`} alt={`Preview of ${transfer.page.title}`} />
         <h3>{transfer.page.title}</h3>
         <p>{transfer.page.worlds.join(' · ') || 'No world named'} · {transfer.page.panelCount} panels · {transfer.page.lettering.length} lettering boxes</p>
+        <p>{transfer.source ? 'Editable source included' : 'Finished image only; existing lettering stays inside image'}</p>
       </div>}
     </div>
     <footer><button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button><button type="button" className="btn btn-primary" disabled={!transfer || !project || busy} onClick={() => void importPage()}>{busy ? 'Importing…' : 'Pin page to project'}</button></footer>
@@ -215,7 +216,7 @@ export function ReferencesPane() {
       {references.items.length > 0 && !items.length && <div className="story-empty compact"><h3>No matching references</h3><p>Change filter or search phrase.</p></div>}
       <div className="reference-grid">{items.map((item) => <article className={`reference-card kind-${item.kind}`} key={item.id}>
         <button className="reference-card-open" aria-label={`Edit ${item.title}`} onClick={() => openDrawer(item)}><div className="reference-visual"><RefVisual item={item} /></div><div className="reference-card-copy"><span>{item.kind === 'link' ? 'Web source' : item.kind}</span><h3>{item.title}</h3>{item.kind === 'quote' && item.images[0] && <blockquote>“{item.quote}”</blockquote>}{item.attribution && <p className="reference-by">{item.attribution}</p>}{item.notes && <p>{item.notes}</p>}</div></button>
-        <footer><div>{item.entityRefs.slice(0, 4).map((link) => { const option = optionMap.get(`${link.kind}:${link.refId}`); return <span key={`${link.kind}:${link.refId}`}>{option?.label ?? 'Missing link'}</span>; })}{item.entityRefs.length > 4 && <span>+{item.entityRefs.length - 4}</span>}</div>{(item.sourceUrl || item.url) && <a href={item.sourceUrl || item.url} target="_blank" rel="noreferrer" aria-label={`Open source for ${item.title}`} onClick={(event) => event.stopPropagation()}>Source ↗</a>}</footer>
+        <footer><div>{item.entityRefs.slice(0, 4).map((link) => { const option = optionMap.get(`${link.kind}:${link.refId}`); return <span key={`${link.kind}:${link.refId}`}>{option?.label ?? 'Missing link'}</span>; })}{item.entityRefs.length > 4 && <span>+{item.entityRefs.length - 4}</span>}</div>{item.kind === 'image' && item.images[0]?.src.startsWith('/api/projects/') && project && <a href={`/api/vortex/editor?project=${encodeURIComponent(project.id)}&reference=${encodeURIComponent(item.id)}`} target="_blank" rel="noopener" aria-label={`Edit ${item.title} in Vortex`} onClick={(event) => event.stopPropagation()}>Edit in Vortex ↗</a>}{(item.sourceUrl || item.url) && <a href={item.sourceUrl || item.url} target="_blank" rel="noreferrer" aria-label={`Open source for ${item.title}`} onClick={(event) => event.stopPropagation()}>Source ↗</a>}</footer>
       </article>)}</div>
     </main>
   </div>;
