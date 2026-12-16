@@ -88,7 +88,9 @@ function ImportControls({ onDone }: { onDone?: () => void }) {
 
 function MetadataEditor({ source }: { source: StorySource }) {
   const updateSource = useStore((s) => s.updateSource);
+  const reextractSource = useStore((s) => s.reextractSource);
   const deleteSource = useStore((s) => s.deleteSource);
+  const busy = useStore((s) => s.sourcesBusy);
   const [title, setTitle] = useState(source.title);
   const [confirming, setConfirming] = useState(false);
   const dirty = title !== source.title;
@@ -112,6 +114,11 @@ function MetadataEditor({ source }: { source: StorySource }) {
         </select>
       </label>
       {dirty && <button className="btn" onClick={() => void updateSource(source.id, { title })}>Save title</button>}
+      {source.sourceType === 'pdf' && source.extractionStatus !== 'ready' && (
+        <button className="btn" disabled={busy} onClick={() => void reextractSource(source.id)}>
+          {busy ? 'Reading…' : 'Retry text extraction'}
+        </button>
+      )}
       <div className="source-remove">
         {confirming ? (
           <>
@@ -145,7 +152,7 @@ function SourcePreview({ sourceId, highlight }: { sourceId: string; highlight?: 
       .then((content) => { if (alive) setText(content); })
       .catch((err) => { if (alive) setError(err.message); });
     return () => { alive = false; };
-  }, [sourceId]);
+  }, [sourceId, source?.updatedAt]);
 
   // Jump to the first match when arriving from a search result.
   useEffect(() => {
@@ -180,8 +187,9 @@ function SourcePreview({ sourceId, highlight }: { sourceId: string; highlight?: 
       </header>
       {source.extractionWarning && <p className="source-warning" role="note">{source.extractionWarning}</p>}
       {error && <p className="source-warning" role="alert">{error}</p>}
-      {!text && !error && <p className="pane-loading">Opening…</p>}
-      {text !== null && (
+      {text === null && !error && <p className="pane-loading">Opening…</p>}
+      {text === '' && !error && <p className="sources-empty">No searchable text available for this source.</p>}
+      {text !== null && text !== '' && (
         <div className="source-text">
           {highlight ? <HighlightedText text={text} highlight={highlight} /> : text.split(/\n\s*\n/).map((paragraph, index) => <p key={index}>{paragraph || '\u00a0'}</p>)}
         </div>

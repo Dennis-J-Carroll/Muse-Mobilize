@@ -41,7 +41,7 @@ import { addMessage, createThread, deleteForever, editMessage, listThreads, merg
 import { museReply } from './thread-reply.js';
 import { exportProjectBackup, restoreProjectBackup, BackupError } from './backups.js';
 import {
-  readSources, importSource, updateSourceMetadata, deleteSource, readSourceText, readSourceOriginal,
+  readSources, importSource, reextractSource, updateSourceMetadata, deleteSource, readSourceText, readSourceOriginal,
   searchSources, rebuildSourceIndexes,
 } from './sources.js';
 import { renderExport } from './export.js';
@@ -88,6 +88,7 @@ async function editScope(req: express.Request): Promise<{ label: string; paths: 
   if (route === 'sources' || route === 'sources/:sourceId') return { label: `${verb} Source`, paths: [req.method === 'PUT' ? 'sources/index.json' : 'sources'] };
   if (route === 'agents/save' || route === 'agents/:agentId/state') return { label: 'Save agent', paths: ['agents'] };
   if (route === 'agent-arrangements' || route === 'agent-arrangements/:arrangementId/load') return { label: route.endsWith('/load') ? 'Load agent arrangement' : 'Save agent arrangement', paths: ['agents', 'studio'] };
+  if (route === 'sources/:sourceId/reextract') return { label: 'Re-extract Source', paths: ['sources'] };
   if (route === 'editions/:editionId' && req.method === 'PUT') return { label: 'Save Story Studio edition', paths: ['editions'] };
   if (route === 'binder' && req.method === 'PUT') return { label: 'Save binder recipe', paths: ['binder'] };
   if (route === 'workspaces') return { label: 'Save workspace', paths: ['workspaces'] };
@@ -893,6 +894,18 @@ app.delete('/api/projects/:id/sources/:sourceId', wrap(async (req, res) => {
 
 // Extracted text only: the pane's reading view never exposes original bytes.
 app.get('/api/projects/:id/sources/:sourceId/text', wrap(async (req, res) => {
+app.post('/api/projects/:id/sources/:sourceId/reextract', wrap(async (req, res) => {
+  const dir = await projectDir(req.params.id);
+  const source = await reextractSource(dir, req.params.sourceId);
+  await emit(dir, 'source.reextracted', {
+    sourceId: source.id,
+    sourceHash: source.sourceHash,
+    extractionStatus: source.extractionStatus,
+    chunks: source.chunkCount,
+  });
+  res.json({ source });
+}));
+
   res.set('content-type', 'text/plain; charset=utf-8');
   res.send(await readSourceText(await projectDir(req.params.id), req.params.sourceId));
 }));

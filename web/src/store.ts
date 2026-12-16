@@ -164,6 +164,7 @@ interface State {
   loadSources: () => Promise<void>;
   importSource: (file: File, meta?: { classification?: SourceClassification; authority?: SourceAuthority }) => Promise<StorySource | null>;
   updateSource: (sourceId: string, patch: { title?: string; classification?: SourceClassification; authority?: SourceAuthority }) => Promise<void>;
+  reextractSource: (sourceId: string) => Promise<void>;
   deleteSource: (sourceId: string) => Promise<boolean>;
   searchSources: (query: string, filters?: { classifications?: SourceClassification[]; authorities?: SourceAuthority[] }) => Promise<void>;
 
@@ -1399,6 +1400,26 @@ export const useStore = create<State>((set, get) => ({
     } catch (err: any) {
       if (get().project !== s.project || projectSession !== session) return;
       set({ error: err.message });
+    }
+  },
+
+  async reextractSource(sourceId) {
+    const session = projectSession;
+    const s = get();
+    if (!s.project) return;
+    set({ sourcesBusy: true });
+    try {
+      const { source } = await api.reextractSource(s.project.id, sourceId);
+      if (get().project !== s.project || projectSession !== session) return;
+      set({
+        sources: (get().sources ?? []).map((item) => (item.id === sourceId ? source : item)),
+        sourcesBusy: false,
+        notice: source.extractionStatus === 'ready' ? `Source “${source.title}” is indexed.` : null,
+      });
+      await get().refreshEvents();
+    } catch (err: any) {
+      if (get().project !== s.project || projectSession !== session) return;
+      set({ error: err.message, sourcesBusy: false });
     }
   },
 

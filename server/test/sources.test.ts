@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { readSources, importSource, updateSourceMetadata, deleteSource, readSourceText, readSourceOriginal, searchSources, rebuildSourceIndexes, readSource, resolveChunk } from '../src/sources.js';
+import { readSources, importSource, reextractSource, updateSourceMetadata, deleteSource, readSourceText, readSourceOriginal, searchSources, rebuildSourceIndexes, readSource, resolveChunk } from '../src/sources.js';
 import { buildContext, renderContext, sceneAround } from '../src/context.js';
 import type { AgentDef, Selection } from '../src/types.js';
 
@@ -122,6 +123,55 @@ trailer<<>>
   const text = await readSourceText(dir, source.id);
   assert.ok(text.includes('lighthouse on Veyr point'));
   assert.ok(text.includes('Nobody ashore remembered lighting it.'));
+});
+
+function ascii85(data: Buffer): string {
+  let result = '';
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const block = Buffer.alloc(4);
+    const count = data.copy(block, 0, offset, offset + 4);
+    let value = block.readUInt32BE(0);
+    if (count === 4 && value === 0) { result += 'z'; continue; }
+    const chars = Array<string>(5);
+    for (let i = 4; i >= 0; i--) { chars[i] = String.fromCharCode((value % 85) + 33); value = Math.floor(value / 85); }
+    result += chars.slice(0, count + 1).join('');
+  }
+  return `${result}~>`;
+}
+
+test('pdf import decodes ASCII85 plus Flate, WinAnsi text, and page references; re-extraction repairs existing source', async (t) => {
+  const dir = await projectFixture(t);
+  const streams = [
+    'BT /F1 12 Tf (The summons came at dawn.\\222 The messenger waited outside the door while the guard finished his morning practice and listened for the king\'s request.) Tj ET',
+    'BT /F1 12 Tf (Roken answered, \\223I will go.\\224 He gathered his cloak, checked the dagger at his belt, and followed the messenger toward the palace before the streets were awake.) Tj ET',
+  ].map((content) => ascii85(deflateSync(Buffer.from(content, 'latin1'))));
+  const pdf = Buffer.from(`%PDF-1.4\n1 0 obj<</Type /Page /Contents 3 0 R>>endobj\n2 0 obj<</Type /Page /Contents 4 0 R>>endobj\n` +
+    streams.map((stream, index) => `${index + 3} 0 obj<</Filter [ /ASCII85Decode /FlateDecode ] /Length ${stream.length}>>stream\n${stream}\nendstream endobj\n`).join('') +
+    'trailer<<>>\n%%EOF\n', 'latin1');
+  const imported = await importSource(dir, { name: 'summons.pdf', data: pdf.toString('base64'), classification: 'manuscript' });
+  assert.equal(imported.source.extractionStatus, 'ready');
+  assert.equal(imported.source.chunkCount, 2);
+  assert.match(await readSourceText(dir, imported.source.id), /Roken answered, “I will go\.”/);
+  assert.equal((await searchSources(dir, { query: 'Roken answered' }))[0].location.page, 2);
+
+  const indexPath = path.join(dir, 'sources', 'index.json');
+  const index = JSON.parse(await fs.readFile(indexPath, 'utf8'));
+  index.sources[0].extractionStatus = 'failed';
+  index.sources[0].extractionWarning = 'Previous extractor could not read PDF.';
+  index.sources[0].textLength = 0;
+  index.sources[0].chunkCount = 0;
+  await fs.writeFile(indexPath, JSON.stringify(index), 'utf8');
+  await fs.writeFile(path.join(dir, 'sources', 'extracted', `${imported.source.id}.txt`), '', 'utf8');
+  await fs.rm(path.join(dir, 'sources', 'search', `${imported.source.id}.json`));
+
+  const repaired = await reextractSource(dir, imported.source.id);
+  assert.equal(repaired.id, imported.source.id);
+  assert.equal(repaired.sourceHash, imported.source.sourceHash);
+  assert.equal(repaired.classification, 'manuscript');
+  assert.equal(repaired.extractionStatus, 'ready');
+  assert.equal(repaired.extractionWarning, undefined);
+  assert.equal(repaired.chunkCount, 2);
+  assert.equal((await searchSources(dir, { query: 'Roken answered' }))[0].location.page, 2);
 });
 
 test('scanned pdf reports limited extraction honestly and yields no search hits', async (t) => {

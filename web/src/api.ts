@@ -219,6 +219,8 @@ export const api = {
   deleteSource: (id: string, sourceId: string) =>
     req<{ source: StorySource }>(`/api/projects/${id}/sources/${sourceId}`, { method: 'DELETE' }),
   sourceText: async (id: string, sourceId: string) => {
+  reextractSource: (id: string, sourceId: string) =>
+    req<{ source: StorySource }>(`/api/projects/${id}/sources/${sourceId}/reextract`, { method: 'POST' }),
     const res = await fetch(`/api/projects/${id}/sources/${sourceId}/text`);
     if (!res.ok) throw new Error(`Could not open source (${res.status})`);
     return res.text();

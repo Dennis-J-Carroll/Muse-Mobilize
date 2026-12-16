@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { inflateSync } from 'node:zlib';
 import { safeJoin, ensureDir, exists } from './paths.js';
 import type {
   StorySource, SourceChunk, SourceSearchHit, SourceCitation, SourceLocation,
@@ -339,42 +340,95 @@ function extractDocx(bytes: Buffer): ExtractedDoc {
   return { text, status: 'ready', locations };
 }
 
+const MAX_PDF_STREAM_BYTES = 32 * 1024 * 1024;
+
+function decodeAscii85(data: Buffer): Buffer {
+  const output: number[] = [];
+  const digits: number[] = [];
+  const pushGroup = (count: number) => {
+    while (digits.length < 5) digits.push(84);
+    let value = 0;
+    for (const digit of digits) value = value * 85 + digit;
+    if (value > 0xffffffff) throw new Error('Invalid ASCII85 data in PDF.');
+    for (let shift = 24; shift >= 0 && count > 0; shift -= 8, count--) output.push((value >>> shift) & 0xff);
+    digits.length = 0;
+  };
+  const encoded = data.toString('latin1').replace(/^\s*<~/, '');
+  for (let i = 0; i < encoded.length; i++) {
+    const char = encoded.charCodeAt(i);
+    if (char === 126 && encoded[i + 1] === '>') break;
+    if (/\s/.test(encoded[i])) continue;
+    if (char === 122 && digits.length === 0) {
+      output.push(0, 0, 0, 0);
+    } else if (char >= 33 && char <= 117) {
+      digits.push(char - 33);
+      if (digits.length === 5) pushGroup(4);
+    } else {
+      throw new Error('Invalid ASCII85 data in PDF.');
+    }
+    if (output.length > MAX_PDF_STREAM_BYTES) throw new Error('PDF content stream is too large.');
+  }
+  if (digits.length === 1) throw new Error('Invalid ASCII85 data in PDF.');
+  if (digits.length) pushGroup(digits.length - 1);
+  return Buffer.from(output);
+}
+
 /**
- * PDF: extract text from uncompressed or Flate-compressed content streams.
- * Handles plain Tj/TJ operators; images and exotic encodings yield little
- * text and are reported honestly as `partial` (never silently OCR'd).
+ * PDF: decode common content-stream filters in declared order, then read
+ * plain Tj/TJ strings. This is text extraction, not OCR or page rendering.
  */
 function extractPdf(bytes: Buffer): ExtractedDoc {
   let pdf: string;
   try { pdf = bytes.toString('latin1'); } catch { throw new Error('This PDF could not be read.'); }
   if (!pdf.startsWith('%PDF')) throw new Error('This PDF could not be read: not a PDF file.');
 
+  const pageForContent = new Map<number, number>();
+  let pageNumber = 0;
+  for (const object of pdf.matchAll(/(\d+)\s+\d+\s+obj\b([\s\S]*?)endobj/g)) {
+    if (!/\/Type\s*\/Page\b/.test(object[2])) continue;
+    pageNumber += 1;
+    const contents = /\/Contents\s*(\[[^\]]+\]|\d+\s+\d+\s+R)/.exec(object[2])?.[1] ?? '';
+    for (const ref of contents.matchAll(/(\d+)\s+\d+\s+R/g)) pageForContent.set(Number(ref[1]), pageNumber);
+  }
+
   const chunks: { page?: number; text: string }[] = [];
-  // Content streams, newest objects first is unnecessary; order by appearance.
-  const streamRe = /stream\r?\n?/g;
+  const streamRe = /stream(?:\r\n|\n|\r)/g;
   let match: RegExpExecArray | null;
   while ((match = streamRe.exec(pdf))) {
     const start = match.index + match[0].length;
     const end = pdf.indexOf('endstream', start);
     if (end === -1) break;
-    const raw = bytes.subarray(Buffer.byteLength(pdf.slice(0, start), 'latin1'), Buffer.byteLength(pdf.slice(0, end), 'latin1'));
-    streamRe.lastIndex = end;
-    let content: string;
-    if (pdf.slice(Math.max(0, match.index - 20), match.index).includes('FlateDecode')) {
-      try { content = inflateRaw(raw).toString('latin1'); } catch { continue; }
-    } else {
-      content = raw.toString('latin1');
+    const header = pdf.slice(pdf.lastIndexOf('endobj', match.index) + 6, match.index);
+    const objectId = Number(/(\d+)\s+\d+\s+obj\b/.exec(header)?.[1]);
+    const declaredLength = Number(/\/Length\s+(\d+)\b/.exec(header)?.[1]);
+    const raw = bytes.subarray(start, declaredLength > 0 && start + declaredLength <= end ? start + declaredLength : end);
+    streamRe.lastIndex = end + 'endstream'.length;
+    const filterSpec = /\/Filter\s*(\[[^\]]+\]|\/[A-Za-z0-9]+)/.exec(header)?.[1];
+    const filters = filterSpec ? [...filterSpec.matchAll(/\/([A-Za-z0-9]+)/g)].map((part) => part[1]) : [];
+    let decoded = raw;
+    try {
+      for (const filter of filters) {
+        if (filter === 'ASCII85Decode' || filter === 'A85') decoded = decodeAscii85(decoded);
+        else if (filter === 'FlateDecode' || filter === 'Fl') decoded = inflateSync(decoded, { maxOutputLength: MAX_PDF_STREAM_BYTES });
+        else throw new Error(`Unsupported PDF filter: ${filter}`);
+      }
+    } catch {
+      continue;
     }
-    // Page number: count /Type /Page occurrences before this stream.
-    const before = pdf.slice(0, match.index);
-    const page = (before.match(/\/Type\s*\/Page[^s]/g) ?? []).length || undefined;
-    chunks.push({ page, text: content });
+    if (decoded.length > MAX_PDF_STREAM_BYTES) continue;
+    chunks.push({ page: pageForContent.get(objectId), text: decoded.toString('latin1') });
   }
 
-  const decodePdfString = (s: string): string => s
-    .replace(/\\n/g, '\n').replace(/\\r/g, '\n').replace(/\\t/g, ' ')
-    .replace(/\\([()\\])/g, '$1')
-    .replace(/\\(\d{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
+  chunks.sort((a, b) => (a.page ?? Infinity) - (b.page ?? Infinity));
+  const decodePdfString = (s: string): string => {
+    const unescaped = s.replace(/\\([0-7]{1,3}|\r\n|\r|\n|.)/g, (_whole, escaped: string) => {
+      if (/^[0-7]/.test(escaped)) return String.fromCharCode(parseInt(escaped, 8));
+      if (escaped === '\r\n' || escaped === '\r' || escaped === '\n') return '';
+      return ({ n: '\n', r: '\n', t: ' ', b: '\b', f: '\f' } as Record<string, string>)[escaped] ?? escaped;
+    });
+    const encoded = Buffer.from(unescaped, 'latin1');
+    return new TextDecoder(encoded[0] === 0xfe && encoded[1] === 0xff ? 'utf-16be' : 'windows-1252').decode(encoded);
+  };
 
   const lines: string[] = [];
   const locations: ExtractedDoc['locations'] = [];
@@ -389,9 +443,6 @@ function extractPdf(bytes: Buffer): ExtractedDoc {
         : (m[1].match(/\((?:\\.|[^\\()])*\)/g) ?? []).map((s) => decodePdfString(s.slice(1, -1))).join('');
       pageText += piece;
       if (/(Tj|TJ)$/.test(m[0].trim())) pageText += '\n';
-    }
-    if (/\/Type\s*\/Page[^s]/.test(chunk.text) === false && pageText.trim() && chunks.length === 1) {
-      // single-page docs without page objects in streams
     }
     if (pageText.trim()) {
       paragraph += 1;
@@ -563,6 +614,33 @@ export async function importSource(projectDir: string, input: ImportSourceInput)
   existing.sources.push(source);
   await writeIndex(projectDir, existing);
   return { source, duplicate: false };
+}
+
+/** Rebuild derived text and search data from the hash-verified original. */
+export async function reextractSource(projectDir: string, sourceId: string): Promise<StorySource> {
+  const index = await readIndex(projectDir);
+  const source = index.sources.find((item) => item.id === sourceId);
+  if (!source) throw new Error(`No such source: ${sourceId}`);
+  const bytes = await readSourceOriginal(projectDir, sourceId);
+  const extract = extractionFor(source.sourceType);
+  let doc: ExtractedDoc;
+  try {
+    doc = extract ? extract(bytes) : { text: '', status: 'failed', warning: 'This file type has no extractor.', locations: [] };
+  } catch (err: any) {
+    doc = { text: '', status: 'failed', warning: `This file could not be read: ${String(err?.message ?? err)}`, locations: [] };
+  }
+  const chunks = doc.text ? chunkSourceText(sourceId, doc.text, doc.locations) : [];
+  await ensureDir(path.dirname(extractedPath(projectDir, sourceId)));
+  await fs.writeFile(extractedPath(projectDir, sourceId), doc.text, 'utf8');
+  if (chunks.length) await writeSearchIndex(projectDir, sourceId, chunks);
+  else await fs.rm(searchIndexPath(projectDir, sourceId), { force: true });
+  source.extractionStatus = doc.status;
+  source.extractionWarning = doc.warning;
+  source.textLength = doc.text.length;
+  source.chunkCount = chunks.length;
+  source.updatedAt = new Date().toISOString();
+  await writeIndex(projectDir, index);
+  return source;
 }
 
 export interface SourceMetadataPatch {
