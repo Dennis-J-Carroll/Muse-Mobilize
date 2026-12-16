@@ -35,6 +35,8 @@ export interface SourceSearchHit {
   snippet: string;
   location: SourceLocation;
   retrievalMethod: 'lexical';
+  /** Original-text words that matched, e.g. "Søren" for a query of "Soren". */
+  matchedTerms?: string[];
 }
 
 export interface SourceCitation {
@@ -44,3 +46,8 @@ export interface SourceCitation {
   location: SourceLocation;
   snippet: string;
 }
+
+/** Mirrors the server's MAX_SOURCE_BYTES so oversized files are refused before they are read. */
+export const MAX_SOURCE_UPLOAD_BYTES = 20 * 1024 * 1024;
+export const SOURCE_TOO_LARGE_MESSAGE = 'This file is over 20 MB. Split it or use a smaller export.';
+export function sourceFileTooLarge(file: { size: number }): boolean { return file.size > MAX_SOURCE_UPLOAD_BYTES; }

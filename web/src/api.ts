@@ -9,6 +9,7 @@ import type {
   ProviderCheckResult, ProviderStatus, Scene, SceneBoard, SceneStatus, SceneTheme, Selection, SettingsView, StoryImage, WorkspaceDef, WorldMap, WorldProfile,
 } from './types';
 import type { StorySource, SourceSearchHit, SourceClassification, SourceAuthority } from './sources';
+import { SOURCE_TOO_LARGE_MESSAGE, sourceFileTooLarge } from './sources';
 import type { ConnectionStore, ConnectionTarget, StoryAttachment, StoryTag } from '../../shared/connections';
 import type { Thread } from '../../shared/threads';
 import type { VortexPageTransfer } from '../../shared/vortexTransfer';
@@ -212,11 +213,14 @@ export const api = {
   },
 
   sources: (id: string) => req<{ sources: StorySource[] }>(`/api/projects/${id}/sources`),
-  importSource: async (id: string, file: File, meta: { classification?: SourceClassification; authority?: SourceAuthority }) =>
-    req<{ source: StorySource; duplicate: boolean }>(`/api/projects/${id}/sources`, {
+  importSource: async (id: string, file: File, meta: { classification?: SourceClassification; authority?: SourceAuthority }) => {
+    // Refuse before filePayload reads and base64-encodes the whole file.
+    if (sourceFileTooLarge(file)) throw new Error(SOURCE_TOO_LARGE_MESSAGE);
+    return req<{ source: StorySource; duplicate: boolean }>(`/api/projects/${id}/sources`, {
       method: 'POST',
       body: JSON.stringify(await filePayload(file, meta)),
-    }),
+    });
+  },
   updateSource: (id: string, sourceId: string, patch: { title?: string; classification?: SourceClassification; authority?: SourceAuthority }) =>
     req<{ source: StorySource }>(`/api/projects/${id}/sources/${sourceId}`, { method: 'PUT', body: JSON.stringify(patch) }),
   reextractSource: (id: string, sourceId: string) =>

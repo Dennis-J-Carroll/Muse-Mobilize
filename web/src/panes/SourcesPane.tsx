@@ -47,7 +47,7 @@ function locationLabel(location: SourceSearchHit['location']): string | null {
   return parts.length ? parts.join(' · ') : null;
 }
 
-function ImportControls({ onDone }: { onDone?: () => void }) {
+function ImportControls({ onDone, disabled = false }: { onDone?: () => void; disabled?: boolean }) {
   const importSource = useStore((s) => s.importSource);
   const busy = useStore((s) => s.sourcesBusy);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -55,7 +55,7 @@ function ImportControls({ onDone }: { onDone?: () => void }) {
   const [authority, setAuthority] = useState<SourceAuthority>('unknown');
 
   const upload = async (files: FileList | null) => {
-    if (!files?.length) return;
+    if (disabled || !files?.length) return;
     for (const file of Array.from(files)) {
       await importSource(file, { classification, authority });
     }
@@ -65,7 +65,7 @@ function ImportControls({ onDone }: { onDone?: () => void }) {
 
   return (
     <div className="sources-import">
-      <input ref={fileRef} type="file" accept=".md,.markdown,.txt,.docx,.pdf" multiple hidden
+      <input ref={fileRef} type="file" accept=".md,.markdown,.txt,.docx,.pdf" multiple hidden disabled={disabled}
         aria-label="Choose source files" onChange={(event) => void upload(event.target.files)} />
       <label>
         <span>Type of material</span>
@@ -79,7 +79,7 @@ function ImportControls({ onDone }: { onDone?: () => void }) {
           {AUTHORITIES.map((option) => <option key={option} value={option}>{AUTHORITY_LABEL[option]}</option>)}
         </select>
       </label>
-      <button className="btn btn-primary" disabled={busy} onClick={() => fileRef.current?.click()}>
+      <button className="btn btn-primary" disabled={busy || disabled} onClick={() => fileRef.current?.click()}>
         {busy ? 'Reading…' : 'Add Sources'}
       </button>
     </div>
@@ -232,6 +232,10 @@ export function SourcesPane() {
   const busy = useStore((s) => s.sourcesBusy);
   const loadSources = useStore((s) => s.loadSources);
   const searchSources = useStore((s) => s.searchSources);
+  const loadError = useStore((s) => s.sourcesLoadError);
+  // A damaged Sources list must not look empty: the server refuses to overwrite it,
+  // so show the cause and block imports until the writer restores or moves the file.
+  const damaged = Boolean(loadError && (loadError.code === 'damaged_store' || loadError.message.includes('sources/index.json) is damaged')));
   const [query, setQuery] = useState('');
   const [classificationFilter, setClassificationFilter] = useState<SourceClassification | 'all'>('all');
   const [preview, setPreview] = useState<{ sourceId: string; highlight?: string } | null>(null);
@@ -290,6 +294,9 @@ export function SourcesPane() {
         <h2>Sources</h2>
         <p>Existing story material — drafts, notes, research. Evidence for you and your agents; never promoted to Canon automatically.</p>
       </header>
+      {damaged && (
+        <p className="source-warning" role="alert">{loadError?.message}</p>
+      )}
       <div className="sources-search-row">
         <input
           type="search"
@@ -307,7 +314,7 @@ export function SourcesPane() {
             onClick={() => setClassificationFilter(option)}>{option === 'all' ? 'All' : option}</button>
         ))}
       </div>
-      <ImportControls />
+      <ImportControls disabled={damaged} />
       {busy && hitsFor && <p className="pane-loading">Searching…</p>}
       {hitsFor && hits && (
         <div className="sources-results" aria-label="Search results">
@@ -338,7 +345,7 @@ export function SourcesPane() {
       )}
       {listed && (
         <div className="sources-list" aria-label="All sources">
-          {listed.length === 0 && <p className="sources-empty">No sources yet. Add a Markdown file, a Word draft, or a PDF to begin.</p>}
+          {listed.length === 0 && !damaged && <p className="sources-empty">No sources yet. Add a Markdown file, a Word draft, or a PDF to begin.</p>}
           {listed.map((source) => (
             <article key={source.id} className={`source-card status-${source.extractionStatus}`}>
               <button className="source-card-open" onClick={() => setPreview({ sourceId: source.id })}>

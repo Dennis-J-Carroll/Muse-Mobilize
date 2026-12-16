@@ -1,4 +1,5 @@
 import { readEditions, saveEdition } from './editions.js';
+import { classifyError } from './errors.js';
 import express from 'express';
 import { ArchiveJobs } from './archive-jobs.js';
 import { registerArchiveRoutes } from './archive-routes.js';
@@ -55,8 +56,10 @@ import { buildContext } from './context.js';
 import { readBinder, saveBinder, previewBinder, verifyBinderSnapshot, packageBinder } from './binder.js';
 import { applyRecordProposal, previewRecordProposal, RecordProposalError } from './record-proposals.js';
 import { trialGuard, trialEnabled } from './trial.js';
+import { hostGuard } from './host-guard.js';
 
 const app = express();
+app.use(hostGuard);
 app.use(trialGuard);
 if (trialEnabled()) await readSettings(); // Fail closed before listening if isolation is missing.
 const archiveJobs = new ArchiveJobs(path.join(CONFIG_DIR, 'archive-jobs'));
@@ -112,7 +115,8 @@ const wrap = (fn: express.RequestHandler): express.RequestHandler => async (req,
     } finally { res.json = sendJson; }
     res.json(payload);
   } catch (err: any) {
-    res.status(err instanceof BackupError || err instanceof ThreadConflictError || err instanceof RecordProposalError ? err.status : 400).json({ error: String(err?.message ?? err) });
+    const reply = classifyError(err); if (reply.log) console.error('[muse] request failed:', req.method, req.originalUrl, err);
+    res.status(reply.status).json(reply.body);
   }
 };
 
@@ -133,6 +137,25 @@ app.post('/api/projects/:id/assets/media', express.json({ limit: '34mb' }), wrap
   };
   await emit(dir, 'asset.media.uploaded', { mediaId: media.id, originalName: stored.originalName, size: stored.size });
   res.json({ media });
+}));
+// MAX_SOURCE_BYTES (20 MB) is ~26.7 MB as base64; 34mb covers it plus the JSON envelope.
+app.post('/api/projects/:id/sources', express.json({ limit: '34mb' }), wrap(async (req, res) => {
+  const dir = await projectDir(req.params.id);
+  const { source, duplicate } = await importSource(dir, {
+    name: String(req.body?.name ?? ''),
+    data: String(req.body?.data ?? ''),
+    classification: req.body?.classification,
+    authority: req.body?.authority,
+  });
+  await emit(dir, duplicate ? 'source.import.duplicate' : 'source.imported', {
+    sourceId: source.id,
+    title: source.title,
+    sourceType: source.sourceType,
+    sourceHash: source.sourceHash,
+    extractionStatus: source.extractionStatus,
+    chunks: source.chunkCount,
+  });
+  res.json({ source, duplicate });
 }));
 app.use(express.json({ limit: '8mb' }));
 
@@ -859,25 +882,6 @@ app.get('/api/projects/:id/sources', wrap(async (req, res) => {
   res.json({ sources: await readSources(await projectDir(req.params.id)) });
 }));
 
-app.post('/api/projects/:id/sources', wrap(async (req, res) => {
-  const dir = await projectDir(req.params.id);
-  const { source, duplicate } = await importSource(dir, {
-    name: String(req.body?.name ?? ''),
-    data: String(req.body?.data ?? ''),
-    classification: req.body?.classification,
-    authority: req.body?.authority,
-  });
-  await emit(dir, duplicate ? 'source.import.duplicate' : 'source.imported', {
-    sourceId: source.id,
-    title: source.title,
-    sourceType: source.sourceType,
-    sourceHash: source.sourceHash,
-    extractionStatus: source.extractionStatus,
-    chunks: source.chunkCount,
-  });
-  res.json({ source, duplicate });
-}));
-
 app.put('/api/projects/:id/sources/:sourceId', wrap(async (req, res) => {
   const dir = await projectDir(req.params.id);
   const source = await updateSourceMetadata(dir, req.params.sourceId, {
@@ -956,6 +960,18 @@ if (process.env.MUSE_WEB_DIR) {
   app.use(express.static(webRoot, { dotfiles: 'deny' }));
   app.get('*', (_req, res) => res.sendFile(path.join(webRoot, 'index.html')));
 }
-app.listen(PORT, process.env.MUSE_HOST ?? '::', () => {
-  console.log(`[muse] project runtime listening on http://localhost:${PORT}`);
+// Body-parser and other uncaught errors reach here; answer in JSON the UI can read, never Express HTML.
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) return next(err);
+  if (err?.type === 'entity.too.large') return void res.status(413).json({ error: 'That upload is larger than the server accepts.', code: 'body_too_large' });
+  if (err?.type === 'entity.parse.failed') return void res.status(400).json({ error: 'The request body is not valid JSON.', code: 'bad_json' });
+  const reply = classifyError(err); if (reply.log) console.error('[muse] request failed:', req.method, req.originalUrl, err);
+  res.status(reply.status).json(reply.body);
+});
+// Loopback by default because the API has no authentication.
+const HOST = process.env.MUSE_HOST || '127.0.0.1';
+const LOOPBACK = ['127.0.0.1', 'localhost', '::1'].includes(HOST);
+app.listen(PORT, HOST, () => {
+  console.log(`[muse] project runtime listening on http://${HOST.includes(':') ? `[${HOST}]` : HOST}:${PORT}`);
+  if (!LOOPBACK) console.warn(`[muse] MUSE_HOST=${HOST} exposes the runtime API to your network. It has no login: anyone who can reach this address can read and change your projects.`);
 });

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import { safeJoin, slugify, ensureDir, exists } from './paths.js';
+import { ValidationError } from './errors.js';
 import { readSettings } from './settings.js';
 import { emit } from './events.js';
 import { writePremise, PREMISE_WORKING_MAX } from './premise.js';
@@ -23,7 +24,7 @@ export async function workspaceRoot(): Promise<string> {
 export async function projectDir(projectId: string): Promise<string> {
   const root = await workspaceRoot();
   const dir = safeJoin(root, `${projectId}.muse`);
-  if (!(await exists(dir))) throw new Error(`No such project: ${projectId}`);
+  if (!(await exists(dir))) throw new ValidationError(`No such project: ${projectId}`, 'not_found');
   return dir;
 }
 
@@ -45,7 +46,7 @@ export async function listProjects(): Promise<ProjectManifest[]> {
 
 export async function createProject(name: string, idea = ''): Promise<ProjectManifest> {
   const premise = idea.trim();
-  if (premise.length > PREMISE_WORKING_MAX) throw new Error(`Idea is longer than ${PREMISE_WORKING_MAX} characters.`);
+  if (premise.length > PREMISE_WORKING_MAX) throw new ValidationError(`Idea is longer than ${PREMISE_WORKING_MAX} characters.`);
   const root = await workspaceRoot();
   let id = slugify(name);
   let dir = safeJoin(root, `${id}.muse`);
@@ -97,7 +98,7 @@ async function writeManifest(projectId: string, m: ProjectManifest): Promise<voi
 export async function readDocument(projectId: string, documentId: string): Promise<{ meta: DocumentMeta; content: string }> {
   const m = await readManifest(projectId);
   const meta = m.documents.find((d) => d.id === documentId);
-  if (!meta) throw new Error(`No such document: ${documentId}`);
+  if (!meta) throw new ValidationError(`No such document: ${documentId}`, 'not_found');
   const dir = await projectDir(projectId);
   const content = await fs.readFile(safeJoin(dir, meta.path), 'utf8');
   return { meta, content };
@@ -106,7 +107,7 @@ export async function readDocument(projectId: string, documentId: string): Promi
 export async function writeDocument(projectId: string, documentId: string, content: string): Promise<DocumentMeta> {
   const m = await readManifest(projectId);
   const meta = m.documents.find((d) => d.id === documentId);
-  if (!meta) throw new Error(`No such document: ${documentId}`);
+  if (!meta) throw new ValidationError(`No such document: ${documentId}`, 'not_found');
   const dir = await projectDir(projectId);
   await fs.writeFile(safeJoin(dir, meta.path), content, 'utf8');
   await writeManifest(projectId, m);
@@ -161,7 +162,7 @@ export async function readAgentsFromDirectory(dir: string): Promise<AgentDef[]> 
 export async function readAgent(projectId: string, agentId: string): Promise<AgentDef> {
   const agents = await readAgents(projectId);
   const found = agents.find((a) => a.id === agentId);
-  if (!found) throw new Error(`No such agent: ${agentId}`);
+  if (!found) throw new ValidationError(`No such agent: ${agentId}`, 'not_found');
   return found;
 }
 
@@ -180,7 +181,7 @@ export async function setAgentState(projectId: string, agentId: string, mode: Ag
       return def;
     }
   }
-  throw new Error(`No such agent: ${agentId}`);
+  throw new ValidationError(`No such agent: ${agentId}`, 'not_found');
 }
 
 export async function readWorkspaces(projectId: string): Promise<any[]> {

@@ -349,7 +349,7 @@ export interface Consultation {
 }
 
 export interface AgentRun {
-  contextReceipt?: { policyRevision?: string; records: { kind: string; id: string; sha256: string; trimmed: boolean }[]; sharedExcerpt?: boolean };
+  contextReceipt?: { policyRevision?: string; records: { kind: string; id: string; chunkId?: string; sha256: string; trimmed: boolean }[]; sharedExcerpt?: boolean };
   runId: string;
   agentId: string;
   agentName: string;
