@@ -22,6 +22,7 @@ import { localModelInstaller } from './providers/local-models.js';
 import { createScene, createSceneTheme, readScenes, updateScene, updateSceneTheme } from './scenes.js';
 import { imageAssetPath, managedImageFileName, saveImageAsset } from './assets.js';
 import { createReference, deleteReference, readReferences, updateReference } from './references.js';
+import { importVortexPage } from './vortexImport.js';
 import { deleteOrphanedImages } from './imageGc.js';
 import { readGoals, writeGoals } from './goals.js';
 import { readPremise, writePremise, PREMISE_WORKING_MAX } from './premise.js';
@@ -77,6 +78,7 @@ async function editScope(req: express.Request): Promise<{ label: string; paths: 
   const kind = route.split('/')[0];
   if (kind === 'tickets') return null;
   const verb = req.method === 'DELETE' ? 'Remove' : req.method === 'POST' ? 'Add' : 'Edit';
+  if (route === 'references/vortex-import') return { label: 'Import Vortex comic page', paths: ['references/references.json', 'assets'] };
   // Only a media node delete can touch an asset file (deleteOrphanedImages/deleteOrphanedMedia);
   // a media edge delete never does, so it's excluded from the 'assets' undo scope.
   if (stores[kind]) return { label: `${verb} ${kind === 'canon' ? 'story card' : kind === 'world-map' ? 'atlas background' : kind === 'media' ? 'canvas placement' : kind}`, paths: [stores[kind], ...((kind === 'references' && req.method === 'DELETE') || kind === 'world-map' || (kind === 'media' && req.method === 'DELETE' && route.endsWith('/nodes/:nodeId')) ? ['assets'] : [])] };
@@ -86,9 +88,9 @@ async function editScope(req: express.Request): Promise<{ label: string; paths: 
   }
   if (route === 'documents') return { label: 'Create document', paths: ['project.json', 'manuscript', 'outline', 'notes', 'canon'] };
   if (route === 'sources' || route === 'sources/:sourceId') return { label: `${verb} Source`, paths: [req.method === 'PUT' ? 'sources/index.json' : 'sources'] };
+  if (route === 'sources/:sourceId/reextract') return { label: 'Re-extract Source', paths: ['sources'] };
   if (route === 'agents/save' || route === 'agents/:agentId/state') return { label: 'Save agent', paths: ['agents'] };
   if (route === 'agent-arrangements' || route === 'agent-arrangements/:arrangementId/load') return { label: route.endsWith('/load') ? 'Load agent arrangement' : 'Save agent arrangement', paths: ['agents', 'studio'] };
-  if (route === 'sources/:sourceId/reextract') return { label: 'Re-extract Source', paths: ['sources'] };
   if (route === 'editions/:editionId' && req.method === 'PUT') return { label: 'Save Story Studio edition', paths: ['editions'] };
   if (route === 'binder' && req.method === 'PUT') return { label: 'Save binder recipe', paths: ['binder'] };
   if (route === 'workspaces') return { label: 'Save workspace', paths: ['workspaces'] };
@@ -522,6 +524,13 @@ app.post('/api/projects/:id/references', wrap(async (req, res) => {
   res.json({ reference });
 }));
 
+app.post('/api/projects/:id/references/vortex-import', wrap(async (req, res) => {
+  const dir = await projectDir(req.params.id);
+  const result = await importVortexPage(dir, req.params.id, req.body ?? {});
+  if (!result.duplicate) await emit(dir, 'reference.created', { referenceId: result.reference.id, kind: 'image', title: result.reference.title });
+  res.json(result);
+}));
+
 app.put('/api/projects/:id/references/:referenceId', wrap(async (req, res) => {
   const dir = await projectDir(req.params.id);
   const reference = await updateReference(dir, req.params.referenceId, req.body ?? {});
@@ -885,15 +894,6 @@ app.put('/api/projects/:id/sources/:sourceId', wrap(async (req, res) => {
   res.json({ source });
 }));
 
-app.delete('/api/projects/:id/sources/:sourceId', wrap(async (req, res) => {
-  const dir = await projectDir(req.params.id);
-  const source = await deleteSource(dir, req.params.sourceId);
-  await emit(dir, 'source.deleted', { sourceId: source.id, title: source.title });
-  res.json({ source });
-}));
-
-// Extracted text only: the pane's reading view never exposes original bytes.
-app.get('/api/projects/:id/sources/:sourceId/text', wrap(async (req, res) => {
 app.post('/api/projects/:id/sources/:sourceId/reextract', wrap(async (req, res) => {
   const dir = await projectDir(req.params.id);
   const source = await reextractSource(dir, req.params.sourceId);
@@ -906,6 +906,15 @@ app.post('/api/projects/:id/sources/:sourceId/reextract', wrap(async (req, res) 
   res.json({ source });
 }));
 
+app.delete('/api/projects/:id/sources/:sourceId', wrap(async (req, res) => {
+  const dir = await projectDir(req.params.id);
+  const source = await deleteSource(dir, req.params.sourceId);
+  await emit(dir, 'source.deleted', { sourceId: source.id, title: source.title });
+  res.json({ source });
+}));
+
+// Extracted text only: the pane's reading view never exposes original bytes.
+app.get('/api/projects/:id/sources/:sourceId/text', wrap(async (req, res) => {
   res.set('content-type', 'text/plain; charset=utf-8');
   res.send(await readSourceText(await projectDir(req.params.id), req.params.sourceId));
 }));

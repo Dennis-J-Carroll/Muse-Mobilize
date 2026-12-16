@@ -28,6 +28,8 @@ Installation copies the package into each host's personal skills folder. Keep th
 | Reader edition | Present selected story material to readers | Proposed: ordered manuscript selection, title/credits, section breaks, front/back matter, and preview; then Markdown/text, DOCX, EPUB, and PDF renderers. Private lore, seeds, revision notes, and spoilers stay excluded unless explicitly selected. |
 | Adaptation project | Build a comic, screenplay, illustrated edition, or other presentation | Proposed: separate editable adaptation linked to source passages/scenes. Comic pages/panels, captions, dialogue, images, alt text, and reading order need their own model—not an automatic relabeling of prose. |
 
+Vortex's `.vortex-muse.json` handoff imports a finished comic image and lettering transcript into the Reference Board. It does not create the editable adaptation described above.
+
 JSON remains the interchange/archive layer, not the reader-facing format. A “complete desk archive” would need a versioned portable Saved Desk snapshot and asset/link checks; current backups must not claim to restore browser-only layouts or drafts.
 
 ### Smallest useful publication milestone

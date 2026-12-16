@@ -11,6 +11,7 @@ import type {
 import type { StorySource, SourceSearchHit, SourceClassification, SourceAuthority } from './sources';
 import type { ConnectionStore, ConnectionTarget, StoryAttachment, StoryTag } from '../../shared/connections';
 import type { Thread } from '../../shared/threads';
+import type { VortexPageTransfer } from '../../shared/vortexTransfer';
 import type { ResourceInfo, BinderRecipe } from '../../shared/project-tools';
 import type { RecordProposal, RecordProposalInput } from '../../shared/record-proposals';
 
@@ -178,6 +179,8 @@ export const api = {
     req<{ scene: Scene }>(`/api/projects/${id}/scenes/${sceneId}`, { method: 'PUT', body: JSON.stringify(patch) }),
 
   references: (id: string) => req<{ references: ReferenceStore }>(`/api/projects/${id}/references`),
+  importVortexPage: (id: string, transfer: VortexPageTransfer) =>
+    req<{ reference: StoryReference; duplicate: boolean }>(`/api/projects/${id}/references/vortex-import`, { method: 'POST', body: JSON.stringify(transfer) }),
   createReference: (id: string, body: Omit<StoryReference, 'id' | 'createdAt' | 'updatedAt'>) =>
     req<{ reference: StoryReference }>(`/api/projects/${id}/references`, { method: 'POST', body: JSON.stringify(body) }),
   updateReference: (id: string, referenceId: string, patch: Partial<Omit<StoryReference, 'id' | 'createdAt' | 'updatedAt'>>) =>
@@ -216,11 +219,11 @@ export const api = {
     }),
   updateSource: (id: string, sourceId: string, patch: { title?: string; classification?: SourceClassification; authority?: SourceAuthority }) =>
     req<{ source: StorySource }>(`/api/projects/${id}/sources/${sourceId}`, { method: 'PUT', body: JSON.stringify(patch) }),
+  reextractSource: (id: string, sourceId: string) =>
+    req<{ source: StorySource }>(`/api/projects/${id}/sources/${sourceId}/reextract`, { method: 'POST' }),
   deleteSource: (id: string, sourceId: string) =>
     req<{ source: StorySource }>(`/api/projects/${id}/sources/${sourceId}`, { method: 'DELETE' }),
   sourceText: async (id: string, sourceId: string) => {
-  reextractSource: (id: string, sourceId: string) =>
-    req<{ source: StorySource }>(`/api/projects/${id}/sources/${sourceId}/reextract`, { method: 'POST' }),
     const res = await fetch(`/api/projects/${id}/sources/${sourceId}/text`);
     if (!res.ok) throw new Error(`Could not open source (${res.status})`);
     return res.text();

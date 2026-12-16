@@ -3,6 +3,8 @@ import { ImageGalleryEditor } from '../components/ImageGalleryEditor';
 import { openFloatingEditor } from '../components/floatingEditors';
 import { DraftRecoveryNotice, useRecoverableDraft } from '../useRecoverableDraft';
 import { useStore } from '../store';
+import { api } from '../api';
+import { parseVortexPageTransfer, type VortexPageTransfer } from '../../../shared/vortexTransfer';
 import type {
   CanonEntity, PlotNode, Scene, SceneTheme, StoryEntityKind, StoryEntityRef, StoryImage,
   StoryReference, StoryReferenceKind,
@@ -133,6 +135,55 @@ export function openReferenceEditor(reference?: StoryReference) {
   openFloatingEditor({ id: `references:${reference?.id ?? 'new'}`, paneType: 'references', title: reference ? `Revise ${reference.title}` : 'Pin reference', width: 680, render: (close) => <ReferenceDrawer reference={reference} onClose={close} /> });
 }
 
+function VortexImportDrawer({ onClose }: { onClose: () => void }) {
+  const project = useStore((s) => s.project);
+  const [transfer, setTransfer] = useState<VortexPageTransfer | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const choose = async (file?: File) => {
+    setTransfer(null);
+    setError('');
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) { setError('Vortex package exceeds 8 MB.'); return; }
+    try { setTransfer(parseVortexPageTransfer(JSON.parse(await file.text()))); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not read Vortex package.'); }
+  };
+  const importPage = async () => {
+    if (!project || !transfer || busy) return;
+    if (useStore.getState().project?.id !== project.id) { setError('Project changed. Reopen import for the current project.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api.importVortexPage(project.id, transfer);
+      if (useStore.getState().project?.id === project.id) {
+        await useStore.getState().loadReferences();
+        useStore.setState({ notice: result.duplicate ? 'Vortex page already pinned to references.' : `${result.reference.title} imported from Vortex.` });
+      }
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not import Vortex page.');
+    } finally { setBusy(false); }
+  };
+  return <section className="story-drawer reference-drawer">
+    <header><div><span>Vortex handoff</span><h2>Import comic page</h2></div><button type="button" aria-label="Close Vortex import" disabled={busy} onClick={onClose}>×</button></header>
+    <div className="story-drawer-scroll">
+      <p>Choose a <code>.vortex-muse.json</code> package. Muse will pin its finished page and lettering transcript to <strong>{project?.name ?? 'the open project'}</strong>. Edit the original page in Vortex.</p>
+      <label>Vortex package<input type="file" accept=".json,.vortex-muse.json,application/json" disabled={busy} onChange={(event) => void choose(event.target.files?.[0])} /></label>
+      {error && <p role="alert">{error}</p>}
+      {transfer && <div className="vortex-import-preview">
+        <img src={`data:${transfer.image.mimeType};base64,${transfer.image.data}`} alt={`Preview of ${transfer.page.title}`} />
+        <h3>{transfer.page.title}</h3>
+        <p>{transfer.page.worlds.join(' · ') || 'No world named'} · {transfer.page.panelCount} panels · {transfer.page.lettering.length} lettering boxes</p>
+      </div>}
+    </div>
+    <footer><button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button><button type="button" className="btn btn-primary" disabled={!transfer || !project || busy} onClick={() => void importPage()}>{busy ? 'Importing…' : 'Pin page to project'}</button></footer>
+  </section>;
+}
+
+function openVortexImport() {
+  openFloatingEditor({ id: 'references:vortex-import', paneType: 'references', title: 'Import Vortex comic page', width: 680, render: (close) => <VortexImportDrawer onClose={close} /> });
+}
+
 export function ReferencesPane() {
   const references = useStore((s) => s.references);
   const canon = useStore((s) => s.canon);
@@ -157,7 +208,7 @@ export function ReferencesPane() {
   if (!references || !canon || !plot || !scenes) return <div className="pane-body pane-loading">Opening reference board…</div>;
 
   return <div className="reference-workspace">
-    <header className="story-toolbar reference-toolbar"><div><span>Source room</span><h2>{project?.name ?? 'References'}</h2></div><p><b>{references.items.length}</b> pinned sources · <b>{references.items.reduce((sum, item) => sum + item.entityRefs.length, 0)}</b> story links</p><button className="btn btn-primary" onClick={() => openDrawer()}>+ Pin reference</button></header>
+    <header className="story-toolbar reference-toolbar"><div><span>Source room</span><h2>{project?.name ?? 'References'}</h2></div><p><b>{references.items.length}</b> pinned sources · <b>{references.items.reduce((sum, item) => sum + item.entityRefs.length, 0)}</b> story links</p><button className="btn" onClick={openVortexImport}>Import Vortex page</button><button className="btn btn-primary" onClick={() => openDrawer()}>+ Pin reference</button></header>
     <nav className="reference-filter" aria-label="Reference filters"><div>{(['all', 'image', 'quote', 'link'] as const).map((kind) => <button key={kind} className={filter === kind ? 'is-active' : ''} onClick={() => setFilter(kind)}>{kind === 'all' ? 'Everything' : kind === 'link' ? 'Web sources' : `${kind[0].toUpperCase()}${kind.slice(1)}s`} <b>{kind === 'all' ? references.items.length : references.items.filter((item) => item.kind === kind).length}</b></button>)}</div><input type="search" aria-label="Search references" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search board" /></nav>
     <main className="reference-board">
       {!references.items.length && <div className="story-empty"><span>⌑</span><h3>Pin first source</h3><p>Gather images, exact quotes, and links. Connect each source to story material it can sharpen.</p><button className="btn btn-primary" onClick={() => openDrawer()}>Pin first reference</button></div>}
