@@ -1,4 +1,12 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { test, expect, openTool, png } from './fixtures';
+
+// The editor is the separate Vortex app. The server reads it from MUSE_VORTEX_HTML_PATH or from a
+// Vortex folder beside this repository (server/src/index.ts, GET /api/vortex/editor). CI checks out
+// only this repository, so these tests run where Vortex is present and skip elsewhere.
+const vortexHtml = process.env.MUSE_VORTEX_HTML_PATH || path.resolve(__dirname, '../../Vortex/Vortex.html');
+test.skip(!existsSync(vortexHtml), `Vortex editor not found at ${vortexHtml}. Set MUSE_VORTEX_HTML_PATH to run these tests.`);
 
 test('Vortex source round trip edits same Muse page and returns to its reference', async ({ page, context, request, projectId }) => {
   await openTool(page, 'References');
