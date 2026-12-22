@@ -27,6 +27,17 @@ export function openDocumentRecord(id: string) {
   if (pane && useWritingView.getState().focusPaneId) useWritingView.getState().focus(pane.id);
 }
 
+/** A source asked for before the Sources pane mounted; the pane takes it on mount. */
+let pendingSourceId: string | null = null;
+export function takePendingSource(): string | null { const id = pendingSourceId; pendingSourceId = null; return id; }
+
+/** Opens the Sources workspace on one source: a mounted pane hears the event, a new one takes the pending id. */
+export function openSourceRecord(id: string) {
+  pendingSourceId = id;
+  useStore.getState().openPane('sources', { title: 'Sources', region: 'main', focus: true });
+  window.dispatchEvent(new CustomEvent('muse:open-source', { detail: { sourceId: id } }));
+}
+
 /** Shared identities, not copied forms: lookup always opens the existing editor. */
 export function storyRecords(s = useStore.getState()): StoryRecord[] {
   return [
@@ -37,5 +48,6 @@ export function storyRecords(s = useStore.getState()): StoryRecord[] {
     ...(s.sceneBoard?.themes ?? []).map((item) => ({ target: { kind: 'theme' as const, id: item.id }, label: item.name, group: 'Theme', words: `${item.name} ${item.motif ?? ''}`, open: () => openThemeEditor(item) })),
     ...(s.references?.items ?? []).map((item) => ({ target: { kind: 'reference' as const, id: item.id }, label: item.title, group: 'Reference', words: `${item.title} ${item.images.flatMap((image) => image.tags).join(' ')}`, open: () => openReferenceEditor(item) })),
     ...(s.goals?.milestones ?? []).map((item) => ({ target: { kind: 'goal' as const, id: item.id }, label: item.title, group: 'Goal', words: item.title, open: () => openMilestoneEditor(item) })),
+    ...(s.sources ?? []).map((item) => ({ target: { kind: 'source' as const, id: item.id }, label: item.title, group: 'Source', words: item.title, open: () => openSourceRecord(item.id) })),
   ];
 }

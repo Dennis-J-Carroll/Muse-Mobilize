@@ -83,3 +83,5 @@
 .thread-passages button:hover, .thread-passages button[aria-current="true"] { background: var(--line); }
 .thread-passages q { quotes: "“" "”"; font-style: italic; }
 .thread-passages small { color: var(--ink-mid); font-size: 11px; }
+
+.thread-in-tickets { margin: 0 12px 6px; font-size: 12px; color: var(--ink-mid); }

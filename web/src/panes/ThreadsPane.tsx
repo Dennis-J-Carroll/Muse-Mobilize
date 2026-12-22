@@ -3,7 +3,8 @@ import { THREAD_TEXT_MAX, splitMentions } from '../../../shared/threads';
 import type { Thread, ThreadMessage } from '../../../shared/threads';
 import type { ConnectionTarget } from '../../../shared/connections';
 import { SESSION_START, useThreads } from '../threads';
-import { canCombine, cardLabel, effectiveTagFilter, filterThreads } from '../threadView';
+import { canCombine, cardLabel, effectiveTagFilter, filterThreads, onBoard } from '../threadView';
+import { addNotesToTicket, makeTicketFromNotes, useLiveTicketIds, useTickets } from '../tickets';
 import type { BoardFilter } from '../threadView';
 import { relativeTime } from '../threadView';
 import { loadStoryRecords, storyRecords } from '../storyRecords';
@@ -28,6 +29,13 @@ export function ThreadsPane() {
   const [recordsReady, setRecordsReady] = useState(false);
   const [tags, setTags] = useState<StoryTag[]>([]);
   const [tagFilter, setTagFilter] = useState('');
+  const live = useLiveTicketIds();
+  const ticketsReady = useTickets((state) => state.projectId === projectId);
+  const allTickets = useTickets((state) => state.tickets);
+  const openTickets = useMemo(() => allTickets.filter((ticket) => ticket.status === 'open'), [allTickets]);
+  const [naming, setNaming] = useState(false);
+  const [assignment, setAssignment] = useState('');
+  const [bundling, setBundling] = useState(false);
 
   useEffect(() => { void useThreads.getState().ensureLoaded(); void loadStoryRecords().then(() => setRecordsReady(true)); }, [projectId]);
   // Tags are refetched only when the set of tags in use changes (or the project does), and a late answer for
@@ -43,13 +51,16 @@ export function ThreadsPane() {
   const activeTag = effectiveTagFilter(tags, tagFilter);
   useEffect(() => { setPicked(new Set()); }, [filter, activeTag, projectId]);
 
-  const visible = useMemo(() => filterThreads(threads, filter, SESSION_START).filter((thread) => !activeTag || thread.tagIds?.includes(activeTag)).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)), [threads, filter, activeTag]);
+  const board = useMemo(() => onBoard(threads, live), [threads, live]);
+  const visible = useMemo(() => filterThreads(board, filter, SESSION_START).filter((thread) => !activeTag || thread.tagIds?.includes(activeTag)).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)), [board, filter, activeTag]);
   const chosen = visible.filter((thread) => picked.has(thread.id));
   const combine = canCombine(chosen);
   const records = recordsReady ? storyRecords() : [];
-  const older = filter === 'session' ? filterThreads(threads, 'all', SESSION_START).length : 0;
+  const older = filter === 'session' ? filterThreads(board, 'all', SESSION_START).length : 0;
+  const bundle = chosen.filter((thread) => !thread.trashedAt);
+  const afterBundle = (ok: unknown) => { setBundling(false); if (ok) { setPicked(new Set()); setNaming(false); setAssignment(''); } };
 
-  if (!loaded) return <div className="pane-body pane-loading">Gathering notes…</div>;
+  if (!loaded || !ticketsReady) return <div className="pane-body pane-loading">Gathering notes…</div>;
   return <div className="threads-board">
     <header className="story-toolbar">
       <div><span>Margin notes</span><h2>Notes Board</h2></div>
@@ -62,11 +73,31 @@ export function ThreadsPane() {
         onClick={() => void useThreads.getState().merge(chosen.map((thread) => thread.id)).then((merged) => { if (merged) setPicked(new Set()); })}>
         Combine{chosen.length > 1 ? ` (${chosen.length})` : ''}
       </button>
+      {filter !== 'trash' && <>
+        <button type="button" className="btn" disabled={!bundle.length || busy || bundling} onClick={() => setNaming(true)}
+          title="Bundle the selected notes into one ticket you can take away">Make ticket{bundle.length ? ` (${bundle.length})` : ''}</button>
+        {openTickets.length > 0 && <select aria-label="Add selected notes to ticket" value="" disabled={!bundle.length || busy || bundling}
+          onChange={(event) => { if (!event.target.value) return; setBundling(true); void addNotesToTicket(event.target.value, bundle.map((thread) => thread.id)).then(afterBundle); }}>
+          <option value="">Add to ticket…</option>
+          {openTickets.map((ticket) => <option key={ticket.id} value={ticket.id}>{ticket.title}</option>)}
+        </select>}
+      </>}
     </header>
+    {naming && bundle.length > 0 && <form className="ticket-new board-make-ticket" onSubmit={(event) => {
+      event.preventDefault();
+      if (!assignment.trim()) return;
+      setBundling(true);
+      void makeTicketFromNotes(assignment.trim(), bundle.map((thread) => thread.id)).then(afterBundle);
+    }}>
+      <label>Assignment<input autoFocus value={assignment} maxLength={200} placeholder="What will you work out away from here?" onChange={(event) => setAssignment(event.target.value)} /></label>
+      <span>{bundle.length === 1 ? '1 note goes into this ticket.' : `${bundle.length} notes go into this ticket.`}</span>
+      <button className="btn btn-primary" disabled={bundling || !assignment.trim()}>Create ticket</button>
+      <button type="button" className="btn" disabled={bundling} onClick={() => setNaming(false)}>Cancel</button>
+    </form>}
     {chosen.length > 1 && !combine.ok && <p className="board-hint" role="status">{combine.reason}</p>}
     {error && <p className="thread-failed" role="alert">{error}</p>}
     {visible.length === 0
-      ? <div className="story-empty"><span>¶</span><h3>{filter === 'trash' ? 'Trash is empty.' : activeTag ? 'No notes with this tag here.' : 'No notes here yet.'}</h3><p>Open any story card and use its notes button to leave a margin note, or ask @Muse.</p>
+      ? <div className="story-empty"><span>¶</span><h3>{filter === 'trash' ? 'Trash is empty.' : activeTag ? 'No notes with this tag here.' : 'No notes here yet.'}</h3><p>Open any story card or source and use its notes button to leave a note, or ask @Muse. Notes you bundle into a ticket move to Tickets.</p>
         {older > 0 && <p className="board-older">{older === 1 ? '1 older note' : `${older} older notes`} from before this session. <button type="button" className="linkish" onClick={() => setFilter('all')}>Show all notes</button></p>}</div>
       : <ul className="board-grid" aria-label="Notes">
           {visible.map((thread) => <NoteCard key={thread.id} thread={thread} tags={tags} records={records} card={recordsReady ? cardLabel(records, thread.target) : undefined}

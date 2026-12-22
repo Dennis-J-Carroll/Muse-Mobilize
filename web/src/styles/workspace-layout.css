@@ -128,3 +128,16 @@ body:has(.app.is-workbench) .floating-panel-strip { top: auto; bottom: 64px; tra
 .desk-move button { min-width: 28px; min-height: 28px; border: 1px solid var(--line); border-radius: 6px; background: var(--glass-face); color: var(--ink-mid); }
 .desk-move button:disabled { opacity: .4; }
 @media (pointer: coarse) { .desk-move button { min-width: 44px; min-height: 44px; } }
+
+/* Docked cards keep their shape: the main area is a wrapping row. A sized card keeps its width;
+   an unsized one takes a full row unless a sized neighbour shares it (set inline). Narrow desks stack. */
+@container writing-space (min-width: 651px) {
+  .region-main { flex-direction: row; flex-wrap: wrap; }
+  .region-main > .pane-slot, .region-main > .document-tiles { flex: 1 1 100%; }
+}
+.dock-preview { position: fixed; z-index: 9000; pointer-events: none; border: 2px solid var(--accent, #3d6b8a); border-radius: 12px; background: color-mix(in srgb, var(--accent, #3d6b8a) 14%, transparent); transition: left .08s, top .08s, width .08s, height .08s; }
+@media (prefers-reduced-motion: reduce) { .dock-preview { transition: none; } }
+
+/* The Arrange menu hangs below the header; lift the header above the card body while it is open
+   (tool toolbars like Plot's sit in their own stacking layer). */
+.pane-head:has(.card-placement-menu) { position: relative; z-index: 40; }

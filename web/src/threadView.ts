@@ -1,5 +1,5 @@
 import type { ConnectionTarget } from '../../shared/connections';
-import { samePassage, sameTarget } from '../../shared/threads';
+import { claimedBy, samePassage, sameTarget } from '../../shared/threads';
 import type { Thread } from '../../shared/threads';
 
 export type BoardFilter = 'session' | 'open' | 'resolved' | 'all' | 'trash';
@@ -22,6 +22,12 @@ export function noteSummary(thread: Thread, max = 80): string {
 
 export const openCount = (threads: Thread[], target: ConnectionTarget) =>
   threadsForTarget(threads, target).filter((thread) => thread.status === 'open').length;
+
+/** Notes that are not inside a live ticket. Notes in a ticket leave the Board, the card popover and the passage list. */
+export const onBoard = (threads: Thread[], liveTicketIds: ReadonlySet<string>) => threads.filter((thread) => !claimedBy(thread, liveTicketIds));
+
+export const claimedOnCard = (threads: Thread[], target: ConnectionTarget, liveTicketIds: ReadonlySet<string>) =>
+  threads.filter((thread) => !thread.trashedAt && sameTarget(thread.target, target) && claimedBy(thread, liveTicketIds)).length;
 
 export function filterThreads(threads: Thread[], filter: BoardFilter, sessionStart: string): Thread[] {
   if (filter === 'trash') return threads.filter((thread) => thread.trashedAt);
