@@ -49,9 +49,10 @@ import {
   searchSources, rebuildSourceIndexes,
 } from './sources.js';
 import { renderExport } from './export.js';
-import { attachTicketReturn, createTicket, deleteTicket, detachTicketReturn, readTicket, readTickets, setTicketStatus, updateTicket } from './tickets.js';
+import { attachTicketReturn, createTicket, detachTicketReturn, readTicket, readTickets, setTicketStatus, updateTicket } from './tickets.js';
 import { validateFocus } from './focus.js';
-import { ticketFileName, ticketToMarkdown } from '../../shared/tickets.js';
+import { ticketFileName } from '../../shared/tickets.js';
+import { addNotesToTicket, deleteTicketWithNotes, makeTicketFromNotes, releaseNoteFromTicket, ticketMarkdown } from './ticket-notes.js';
 import { saveAgent, saveArrangement, readArrangements, loadArrangement, withAgentLock, parseManagedAgent } from './agent-config.js';
 import { projectResources, resourceInfo } from './project-resources.js';
 import { buildContext } from './context.js';
@@ -808,9 +809,32 @@ app.put('/api/projects/:id/tickets/:ticketId', wrap(async (req, res) => {
 
 app.delete('/api/projects/:id/tickets/:ticketId', wrap(async (req, res) => {
   const dir = await projectDir(req.params.id);
-  const ticket = await deleteTicket(dir, req.params.ticketId);
-  await emit(dir, 'ticket.deleted', { ticketId: ticket.id, title: ticket.title });
-  res.json({ ticket });
+  const { ticket, trashed } = await deleteTicketWithNotes(dir, req.params.ticketId, ticketRecorder(req, res, dir));
+  await emit(dir, 'ticket.deleted', { ticketId: ticket.id, title: ticket.title, trashedNotes: trashed });
+  res.json({ ticket, trashed });
+}));
+
+// Tickets are built on the Notes Board from notes. The ticket itself stays out of undo history; moving notes in or out is undoable.
+const ticketRecorder = (req: express.Request, res: express.Response, dir: string) =>
+  <T>(label: string, write: () => Promise<T>) => threadWrite(req, res, dir, label, write);
+
+app.post('/api/projects/:id/tickets/from-notes', wrap(async (req, res) => {
+  const dir = await projectDir(req.params.id);
+  const noteIds = Array.isArray(req.body?.noteIds) ? req.body.noteIds.map(String) : [];
+  const result = await makeTicketFromNotes(dir, String(req.body?.title ?? ''), noteIds, ticketRecorder(req, res, dir));
+  await emit(dir, 'ticket.created', { ticketId: result.ticket.id, title: result.ticket.title, origin: 'writer', notes: result.threads.length });
+  res.json(result);
+}));
+
+app.post('/api/projects/:id/tickets/:ticketId/notes', wrap(async (req, res) => {
+  const dir = await projectDir(req.params.id);
+  const noteIds = Array.isArray(req.body?.noteIds) ? req.body.noteIds.map(String) : [];
+  res.json({ threads: await addNotesToTicket(dir, req.params.ticketId, noteIds, ticketRecorder(req, res, dir)) });
+}));
+
+app.delete('/api/projects/:id/tickets/:ticketId/notes/:noteId', wrap(async (req, res) => {
+  const dir = await projectDir(req.params.id);
+  res.json({ thread: await releaseNoteFromTicket(dir, req.params.ticketId, req.params.noteId, ticketRecorder(req, res, dir)) });
 }));
 
 // Exporting is taking the ticket away, so it marks the ticket "out" (unless already returned or closed).
@@ -818,7 +842,7 @@ app.post('/api/projects/:id/tickets/:ticketId/export', wrap(async (req, res) => 
   const dir = await projectDir(req.params.id);
   const format = String(req.body?.format ?? 'markdown');
   let ticket = await readTicket(dir, req.params.ticketId);
-  const rendered = renderExport(ticket.title, ticketToMarkdown(ticket), format);
+  const rendered = renderExport(ticket.title, await ticketMarkdown(dir, ticket), format);
   if (ticket.status === 'open') ticket = await setTicketStatus(dir, ticket.id, 'out');
   await emit(dir, 'ticket.exported', { ticketId: ticket.id, format });
   res.set('content-type', rendered.mimeType);

@@ -5,7 +5,8 @@ import { THREAD_TEXT_MAX, resolveThreadAnchors, sameTarget, splitMentions } from
 import type { Thread, ThreadMessage } from '../../../shared/threads';
 import { useStore } from '../store';
 import { useThreadPopover, useThreads } from '../threads';
-import { anchorStatusText, cardLabel, placePopover, relativeTime, threadsForTarget } from '../threadView';
+import { anchorStatusText, cardLabel, claimedOnCard, onBoard, placePopover, relativeTime, threadsForTarget } from '../threadView';
+import { useLiveTicketIds } from '../tickets';
 import { revealThreadPassage } from '../openNote';
 import { loadStoryRecords, storyRecords } from '../storyRecords';
 import { targetForEditor } from '../connectionsView';
@@ -39,7 +40,10 @@ function Bubble({ message, thread }: { message: ThreadMessage; thread: Thread })
 }
 
 function ThreadPopover({ target, initialThreadId, range }: { target: ConnectionTarget; initialThreadId: string | null; range: { start: number; end: number; quote: string } | null }) {
-  const all = useThreads((state) => state.threads);
+  const everything = useThreads((state) => state.threads);
+  const live = useLiveTicketIds();
+  const all = useMemo(() => onBoard(everything, live), [everything, live]);
+  const inTickets = claimedOnCard(everything, target, live);
   const busy = useThreads((state) => state.busy);
   const error = useThreads((state) => state.error);
   const thinking = useThreads((state) => state.thinking);
@@ -118,6 +122,7 @@ function ThreadPopover({ target, initialThreadId, range }: { target: ConnectionT
       <button type="button" aria-label="Close notes" onClick={() => useThreadPopover.getState().close()}>×</button>
     </header>
     {thread?.status === 'resolved' && <p className="thread-resolved">Resolved</p>}
+    {inTickets > 0 && <p className="thread-in-tickets" role="note">{inTickets === 1 ? '1 note on this card is in a ticket.' : `${inTickets} notes on this card are in tickets.`}</p>}
     {isDoc && passageThreads.length > 0 && <section className="thread-passages" aria-label="On passages"><h4>On passages</h4><ul>
       {passageThreads.map((item) => { const status = statusOf(item.id); const text = item.anchor!.quote; return <li key={item.id}>
         <button type="button" aria-label={`Passage note: ${text.slice(0, 40)}`} aria-current={thread?.id === item.id}

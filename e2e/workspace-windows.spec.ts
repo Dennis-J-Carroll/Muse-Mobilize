@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures';
 
-test('workspace headers drag cards, retain drafts, and return to their original layout', async ({ page, projectId }, testInfo) => {
+test('workspace headers drag cards, retain drafts, and return to the layout (main cards keep their shape)', async ({ page, projectId }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const question = page.getByPlaceholder('Ask Muse…');
   await question.fill('Do not lose this question when moving windows.');
@@ -20,8 +20,16 @@ test('workspace headers drag cards, retain drafts, and return to their original 
     await handle.focus();
     await page.keyboard.press('Shift+ArrowRight');
     expect((await pane.boundingBox())!.x).toBeCloseTo(moved.x + 20, 0);
+    const shape = (await pane.boundingBox())!;
     await pane.getByRole('button', { name: 'Return to layout', exact: true }).click();
-    expect(await pane.boundingBox()).toEqual(before);
+    await expect(pane.locator('..')).not.toHaveClass(/is-floating/);
+    if (kind === 'agent') expect(await pane.boundingBox()).toEqual(before);
+    else {
+      // A main card docks where it sits, at its current shape (never wider than it was floating).
+      const docked = (await pane.boundingBox())!;
+      expect(docked.width).toBeLessThanOrEqual(shape.width + 1);
+      expect(docked.width).toBeGreaterThanOrEqual(320);
+    }
     await expect(question).toHaveValue('Do not lose this question when moving windows.');
   }
   const manuscript = page.locator('.pane-editor');

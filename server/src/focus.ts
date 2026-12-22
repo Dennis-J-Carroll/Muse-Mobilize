@@ -1,6 +1,7 @@
 import { projectDir, readDocument, readManifest } from './projects.js';
 import { readSource, readSourceText } from './sources.js';
 import { readTicket } from './tickets.js';
+import { ticketMarkdown } from './ticket-notes.js';
 import { addManuscriptMentions, renderDepthMap, sourceSections } from './source-map.js';
 import { ticketToMarkdown, TICKET_LIMITS } from '../../shared/tickets.js';
 
@@ -105,7 +106,7 @@ export async function buildFocus(projectId: string, focus: FocusInput, providerI
       throw new Error('The returned files on this ticket are too large for the local model. Choose a hosted provider for Muse.');
     }
     const log = ticket.log.slice(-FOCUS_HISTORY_MAX).map((e) => `Writer: ${e.question}\nYou: ${e.answer}`).join('\n\n');
-    parts.push(`<writer-attached-ticket>\n${ticketToMarkdown(ticket)}${log ? `\n<earlier-on-this-ticket>\n${log}\n</earlier-on-this-ticket>` : ''}${returned.length ? `\n${returned.join('\n')}` : ''}\n</writer-attached-ticket>`);
+    parts.push(`<writer-attached-ticket>\n${await ticketMarkdown(dir, ticket)}${log ? `\n<earlier-on-this-ticket>\n${log}\n</earlier-on-this-ticket>` : ''}${returned.length ? `\n${returned.join('\n')}` : ''}\n</writer-attached-ticket>`);
     summary.push(`Ticket attached by the writer: ${ticket.title}${ticket.returns.length ? ` (${ticket.returns.length} returned file${ticket.returns.length === 1 ? '' : 's'})` : ''}`);
   }
   return { block: parts.length ? `\n${parts.join('\n')}\n` : '', summary };

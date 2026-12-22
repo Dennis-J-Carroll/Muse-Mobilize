@@ -16,7 +16,8 @@ export interface Ticket {
   id: string;
   title: string; // the assignment
   wants: string;
-  threads: string[];
+  /** Subjects like "House Lorne" ("Current threads" on screen). Stored on disk as `threads`. */
+  subjects: string[];
   sourceRefs: TicketSourceRef[];
   questions: string[];
   status: TicketStatus;
@@ -31,7 +32,7 @@ export interface Ticket {
 export interface TicketDraft {
   title: string;
   wants?: string;
-  threads?: string[];
+  subjects?: string[];
   sourceRefs?: TicketSourceRef[];
   questions?: string[];
   status?: TicketStatus;
@@ -42,7 +43,7 @@ export interface TicketDraft {
 export interface TicketSuggestion {
   title: string;
   wants: string;
-  threads: string[];
+  subjects: string[];
   questions: string[];
   quotes: { section?: string; quote: string }[];
 }
@@ -54,14 +55,28 @@ export const TICKET_LIMITS = {
 
 const list = (items: string[], heading: string, bullet = '- ') => items.length ? [`## ${heading}`, '', ...items.map((item) => `${bullet}${item}`), ''] : [];
 
-export function ticketToMarkdown(ticket: Pick<Ticket, 'title' | 'wants' | 'threads' | 'sourceRefs' | 'questions' | 'status'> & { returns?: TicketReturn[] }): string {
+/** A note claimed by a ticket, flattened for export and for Muse. */
+export interface TicketNote { card: string; quote?: string; messages: { who: 'You' | 'Muse'; text: string }[]; tags: string[] }
+
+function notesSection(notes: TicketNote[]): string[] {
+  if (!notes.length) return [];
+  return ['## Notes', '', ...notes.flatMap((note, index) => [
+    `### Note ${index + 1} — ${note.card}`, '',
+    ...(note.quote ? [...note.quote.split('\n').map((line) => `> ${line}`), ''] : []),
+    ...note.messages.map((message) => `${message.who}: ${message.text}`), '',
+    ...(note.tags.length ? [note.tags.map((tag) => `#${tag}`).join(' '), ''] : []),
+  ])];
+}
+
+export function ticketToMarkdown(ticket: Pick<Ticket, 'title' | 'wants' | 'subjects' | 'sourceRefs' | 'questions' | 'status'> & { returns?: TicketReturn[] }, notes: TicketNote[] = []): string {
   return [
     `# ${ticket.title}`,
     '',
     `Status: ${TICKET_STATUS_LABELS[ticket.status]}`,
     '',
     ...(ticket.wants.trim() ? ['## Current wants', '', ticket.wants.trim(), ''] : []),
-    ...list(ticket.threads, 'Current threads'),
+    ...list(ticket.subjects, 'Current threads'),
+    ...notesSection(notes),
     ...(ticket.sourceRefs.length ? ['## From the source', '', ...ticket.sourceRefs.flatMap((ref) => [
       `**${ref.title}${ref.section ? ` — ${ref.section}` : ''}**`, '', ...ref.quote.split('\n').map((line) => `> ${line}`), '',
     ])] : []),

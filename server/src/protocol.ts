@@ -55,7 +55,7 @@ export function parseTicketSuggestion(block: string): TicketSuggestion | null {
   return {
     title,
     wants: (inner(block, 'wants') ?? '').trim().slice(0, TICKET_LIMITS.wants),
-    threads: all(block, 'thread').slice(0, 5).map((t) => t.slice(0, TICKET_LIMITS.item)),
+    subjects: all(block, 'thread').slice(0, 5).map((t) => t.slice(0, TICKET_LIMITS.item)),
     questions: all(block, 'question').slice(0, 5).map((q) => q.slice(0, TICKET_LIMITS.item)),
     quotes,
   };

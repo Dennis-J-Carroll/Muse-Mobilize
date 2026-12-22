@@ -3,7 +3,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { makePassageAnchor } from '../../shared/connections.js';
 import type { ConnectionTarget, PassageAnchor } from '../../shared/connections.js';
-import { THREAD_LINK_MAX, THREAD_TAG_MAX, THREAD_TEXT_MAX, mergeThreadMessages, samePassage, sameTarget } from '../../shared/threads.js';
+import { THREAD_LINK_MAX, THREAD_TAG_MAX, THREAD_TEXT_MAX, claimedBy, mergeThreadMessages, samePassage, sameTarget } from '../../shared/threads.js';
+import { readTickets } from './tickets.js';
 import type { Thread, ThreadAuthor, ThreadMessage, ThreadStore } from '../../shared/threads.js';
 import { connectionTarget, readConnections, requireTarget } from './connections.js';
 import { safeJoin } from './paths.js';
@@ -30,6 +31,7 @@ function validateStore(value: unknown): ThreadStore {
     if (thread.anchor !== undefined && (thread.target as { kind?: string }).kind !== 'document') throw new Error('Anchor on a non-document note');
     if (thread.tagIds !== undefined && (!Array.isArray(thread.tagIds) || thread.tagIds.some((id) => typeof id !== 'string'))) throw new Error('Malformed tagIds');
     if (thread.links !== undefined) { if (!Array.isArray(thread.links)) throw new Error('Malformed links'); thread.links.forEach(connectionTarget); }
+    if (thread.ticketId !== undefined && !isId(thread.ticketId)) throw new Error('Malformed ticketId');
     if (!Array.isArray(thread.messages)) throw new Error('Malformed messages');
     const messageIds = new Set<string>();
     for (const message of thread.messages) {
@@ -59,10 +61,12 @@ export async function readThreads(dir: string): Promise<ThreadStore> {
   }
 }
 
-const mutate = <T>(dir: string, operation: (store: ThreadStore) => Promise<T> | T): Promise<T> =>
+const liveTicketIds = async (dir: string) => new Set((await readTickets(dir)).map((ticket) => ticket.id));
+
+const mutate = <T>(dir: string, operation: (store: ThreadStore, live: ReadonlySet<string>) => Promise<T> | T): Promise<T> =>
   serialized(`threads::${path.resolve(dir)}`, async () => {
     const store = await readThreads(dir);
-    const result = await operation(store);
+    const result = await operation(store, await liveTicketIds(dir));
     await persistJson(storePath(dir), store);
     return result;
   });
@@ -77,6 +81,11 @@ function findThread(store: ThreadStore, id: string): Thread {
   const thread = store.threads.find((item) => item.id === id);
   if (!thread) throw new ValidationError(`No such thread: ${id}`, 'not_found');
   return thread;
+}
+
+/** Notes inside a ticket are read-only until pulled back. */
+function unclaimed(thread: Thread, live: ReadonlySet<string>) {
+  if (claimedBy(thread, live)) throw new ValidationError('Pull this note back to the Board first');
 }
 
 function guard(thread: Thread, expected?: string) {
@@ -128,8 +137,9 @@ async function checkedConnections(dir: string, own: ConnectionTarget, existing: 
 }
 
 export function setConnections(dir: string, threadId: string, input: ConnectionInput & { expectedUpdatedAt?: string }): Promise<Thread> {
-  return mutate(dir, async (store) => {
+  return mutate(dir, async (store, live) => {
     const thread = findThread(store, threadId);
+    unclaimed(thread, live);
     if (thread.trashedAt) throw new ValidationError('Restore this note before editing it');
     guard(thread, input.expectedUpdatedAt);
     const next = await checkedConnections(dir, thread.target, thread, input);
@@ -174,8 +184,9 @@ export async function addMessage(
   input: { author: ThreadAuthor; text: string; expectedUpdatedAt?: string },
 ): Promise<{ thread: Thread; message: ThreadMessage }> {
   const text = input.author.kind === 'user' ? noteText(input.text) : String(input.text ?? '');
-  return mutate(dir, (store) => {
+  return mutate(dir, (store, live) => {
     const thread = findThread(store, threadId);
+    unclaimed(thread, live);
     if (thread.trashedAt) throw new ValidationError('Restore this note before replying');
     guard(thread, input.expectedUpdatedAt);
     const now = new Date().toISOString();
@@ -188,8 +199,9 @@ export async function addMessage(
 
 export function editMessage(dir: string, threadId: string, messageId: string, input: { text: string; expectedUpdatedAt?: string }): Promise<Thread> {
   const text = noteText(input?.text);
-  return mutate(dir, (store) => {
+  return mutate(dir, (store, live) => {
     const thread = findThread(store, threadId);
+    unclaimed(thread, live);
     guard(thread, input.expectedUpdatedAt);
     const message = thread.messages.find((item) => item.id === messageId);
     if (!message) throw new ValidationError(`No such message: ${messageId}`, 'not_found');
@@ -222,8 +234,9 @@ export function addMuseMessage(dir: string, threadId: string, input: { agentId: 
 
 export function setStatus(dir: string, threadId: string, status: 'open' | 'resolved', expectedUpdatedAt?: string): Promise<Thread> {
   if (status !== 'open' && status !== 'resolved') return Promise.reject(new ValidationError('status must be open or resolved'));
-  return mutate(dir, (store) => {
+  return mutate(dir, (store, live) => {
     const thread = findThread(store, threadId);
+    unclaimed(thread, live);
     guard(thread, expectedUpdatedAt);
     thread.status = status;
     touch(thread);
@@ -232,8 +245,9 @@ export function setStatus(dir: string, threadId: string, status: 'open' | 'resol
 }
 
 export function setTrashed(dir: string, threadId: string, trashed: boolean, expectedUpdatedAt?: string): Promise<Thread> {
-  return mutate(dir, (store) => {
+  return mutate(dir, (store, live) => {
     const thread = findThread(store, threadId);
+    unclaimed(thread, live);
     guard(thread, expectedUpdatedAt);
     if (trashed) thread.trashedAt = new Date().toISOString(); else delete thread.trashedAt;
     touch(thread);
@@ -244,8 +258,9 @@ export function setTrashed(dir: string, threadId: string, trashed: boolean, expe
 export function mergeThreads(dir: string, ids: string[]): Promise<Thread> {
   const unique = [...new Set(ids)];
   if (unique.length < 2) return Promise.reject(new ValidationError('Combine needs at least two notes'));
-  return mutate(dir, (store) => {
+  return mutate(dir, (store, live) => {
     const picked = unique.map((id) => findThread(store, id));
+    picked.forEach((thread) => unclaimed(thread, live));
     if (picked.some((thread) => thread.trashedAt)) throw new ValidationError('Restore trashed notes before combining');
     if (!picked.every((thread) => sameTarget(thread.target, picked[0].target))) throw new ValidationError('Combine works within one card');
     if (!picked.every((thread) => samePassage(thread.anchor, picked[0].anchor))) throw new ValidationError('Combine works within one passage');
@@ -270,5 +285,41 @@ export function deleteForever(dir: string, threadId: string): Promise<void> {
     const thread = findThread(store, threadId);
     if (!thread.trashedAt) throw new ValidationError('Move the note to trash first');
     store.threads = store.threads.filter((item) => item.id !== threadId);
+  });
+}
+
+/** All or nothing: every note must exist, be out of the trash, and not sit in another live ticket. */
+export function claimThreads(dir: string, ids: string[], ticketId: string, live: ReadonlySet<string>): Promise<Thread[]> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return Promise.reject(new ValidationError('Choose at least one note'));
+  return mutate(dir, (store) => {
+    const picked = unique.map((id) => findThread(store, id));
+    for (const thread of picked) {
+      if (thread.trashedAt) throw new ValidationError('Restore trashed notes before adding them to a ticket');
+      const holder = claimedBy(thread, live);
+      if (holder && holder !== ticketId) throw new ValidationError('One of these notes is already in a ticket');
+    }
+    for (const thread of picked) { thread.ticketId = ticketId; touch(thread); }
+    return picked;
+  });
+}
+
+export function releaseThread(dir: string, threadId: string, ticketId: string): Promise<Thread> {
+  return mutate(dir, (store) => {
+    const thread = findThread(store, threadId);
+    if (thread.ticketId !== ticketId) throw new ValidationError('That note is not in this ticket');
+    delete thread.ticketId;
+    touch(thread);
+    return thread;
+  });
+}
+
+/** A deleted ticket's notes go to the Board's trash, where they can be restored. */
+export function trashTicketNotes(dir: string, ticketId: string): Promise<number> {
+  return mutate(dir, (store) => {
+    const now = new Date().toISOString();
+    const held = store.threads.filter((thread) => thread.ticketId === ticketId);
+    for (const thread of held) { delete thread.ticketId; thread.trashedAt = now; touch(thread); }
+    return held.length;
   });
 }

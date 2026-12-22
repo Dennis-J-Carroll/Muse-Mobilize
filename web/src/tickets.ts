@@ -1,7 +1,9 @@
+import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import { api } from './api';
 import { useStore } from './store';
-import type { Ticket, TicketDraft, TicketSuggestion } from '../../shared/tickets';
+import { useThreads } from './threads';
+import type { Ticket, TicketDraft } from '../../shared/tickets';
 
 /** Ticket list for the open project, shared by the Tickets pane and Muse replies. */
 interface TicketState { projectId: string | null; tickets: Ticket[]; loading: boolean }
@@ -50,18 +52,45 @@ export async function deleteTicket(ticketId: string) {
   if (!id) return;
   const result = await guard(() => api.deleteTicket(id, ticketId));
   if (result && stillOpen(id)) useTickets.setState({ tickets: useTickets.getState().tickets.filter((t) => t.id !== ticketId) });
+  if (result?.trashed) await useThreads.getState().refresh();
 }
 
-/** A Muse suggestion becomes a ticket only here, after the writer accepts it (edited or not). */
-export function suggestionDraft(suggestion: TicketSuggestion, source?: { id: string; title: string } | null): TicketDraft {
-  return {
-    title: suggestion.title,
-    wants: suggestion.wants,
-    threads: suggestion.threads,
-    questions: suggestion.questions,
-    sourceRefs: suggestion.quotes.map((q) => ({ ...(source ? { sourceId: source.id } : {}), title: source?.title ?? 'Source', ...(q.section ? { section: q.section } : {}), quote: q.quote })),
-    origin: 'muse',
-  };
+/** Ticket ids that exist right now; a note naming any other ticket is back on the Board. */
+export const liveTicketIds = (tickets = useTickets.getState().tickets) => new Set(tickets.map((t) => t.id));
+
+/** Live ticket ids for components that show notes; loads tickets for this project on first use. */
+export function useLiveTicketIds(): ReadonlySet<string> {
+  const current = useStore((s) => s.project?.id ?? null);
+  const loadedFor = useTickets((s) => s.projectId);
+  const tickets = useTickets((s) => s.tickets);
+  useEffect(() => { if (current && loadedFor !== current && !useTickets.getState().loading) void loadTickets(); }, [current, loadedFor]);
+  return useMemo(() => liveTicketIds(loadedFor === current ? tickets : []), [tickets, loadedFor, current]);
+}
+
+/** Tickets are built on the Notes Board from notes. Each call refreshes notes so they leave or return to the Board. */
+export async function makeTicketFromNotes(title: string, noteIds: string[]) {
+  const id = projectId();
+  if (!id) return null;
+  const result = await guard(() => api.ticketFromNotes(id, title, noteIds));
+  if (result) put(id, result.ticket);
+  await useThreads.getState().refresh();
+  return result?.ticket ?? null;
+}
+
+export async function addNotesToTicket(ticketId: string, noteIds: string[]) {
+  const id = projectId();
+  if (!id) return false;
+  const result = await guard(() => api.addTicketNotes(id, ticketId, noteIds));
+  await useThreads.getState().refresh();
+  return Boolean(result);
+}
+
+export async function releaseNote(ticketId: string, noteId: string) {
+  const id = projectId();
+  if (!id) return false;
+  const result = await guard(() => api.releaseTicketNote(id, ticketId, noteId));
+  await useThreads.getState().refresh();
+  return Boolean(result);
 }
 
 function save(blob: Blob, fileName: string) {

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ThreadButton } from '../components/ThreadButton';
+import { takePendingSource } from '../storyRecords';
 import { useStore } from '../store';
 import { api } from '../api';
 import { openConversation } from '../conversationView';
@@ -215,7 +217,7 @@ export function SourcesPane() {
   const damaged = Boolean(loadError && (loadError.code === 'damaged_store' || loadError.message.includes('sources/index.json) is damaged')));
   const [query, setQuery] = useState('');
   const [classificationFilter, setClassificationFilter] = useState<SourceClassification | 'all'>('all');
-  const [preview, setPreview] = useState<{ sourceId: string; highlight?: string } | null>(null);
+  const [preview, setPreview] = useState<{ sourceId: string; highlight?: string } | null>(() => { const id = takePendingSource(); return id ? { sourceId: id } : null; });
 
   useEffect(() => { void loadSources(); }, [loadSources]);
 
@@ -223,7 +225,7 @@ export function SourcesPane() {
   useEffect(() => {
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ sourceId: string }>).detail;
-      if (detail?.sourceId) setPreview({ sourceId: detail.sourceId });
+      if (detail?.sourceId) { takePendingSource(); setPreview({ sourceId: detail.sourceId }); }
     };
     window.addEventListener('muse:open-source', open);
     return () => window.removeEventListener('muse:open-source', open);
@@ -258,6 +260,7 @@ export function SourcesPane() {
             <button className="btn ask-about-source" onClick={() => askAboutSource({ id: source.id, title: source.title })}
               title="Attach this whole document to the Muse conversation">Ask Muse about this source</button>
           )}
+          {source && <ThreadButton target={{ kind: 'source', id: source.id }} />}
         </header>
         <SourcePreview sourceId={preview.sourceId} highlight={preview.highlight} />
         {source?.extractionStatus === 'failed' && null}

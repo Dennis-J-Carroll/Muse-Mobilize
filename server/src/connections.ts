@@ -1,3 +1,4 @@
+import { readSources } from './sources.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -18,7 +19,7 @@ export interface AttachConnectionInput {
   range?: { start: number; end: number; quote: string };
 }
 
-const TARGET_KINDS = new Set(['document', 'canon', 'plot', 'scene', 'theme', 'reference', 'goal']);
+const TARGET_KINDS = new Set(['document', 'canon', 'plot', 'scene', 'theme', 'reference', 'goal', 'source']);
 const storePath = (projectDir: string) => path.join(projectDir, 'connections', 'connections.json');
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -167,6 +168,7 @@ export async function requireTarget(projectDir: string, target: ConnectionTarget
     case 'theme': found = (await readScenes(projectDir)).themes.some((item) => item.id === target.id); break;
     case 'reference': found = (await readReferences(projectDir)).items.some((item) => item.id === target.id); break;
     case 'goal': found = (await readGoals(projectDir)).milestones.some((item) => item.id === target.id); break;
+    case 'source': found = (await readSources(projectDir)).some((item) => item.id === target.id); break;
   }
   if (!found) throw new Error(`No such ${target.kind}: ${target.id}`);
   return undefined;

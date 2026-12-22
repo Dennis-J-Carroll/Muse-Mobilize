@@ -67,3 +67,10 @@
   .ticket-actions .btn, .ticket-suggestion-actions .btn, .ticket-section .btn { min-height: 44px; flex: 1 1 auto; }
   .tickets-filter button { min-height: 40px; }
 }
+
+/* Notes bundled into a ticket */
+.board-make-ticket { margin: 0 0 12px; }
+.board-make-ticket > span { flex: 1 1 100%; font-size: 12px; color: var(--ink-mid); }
+.ticket-notes .ticket-note-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.ticket-notes .board-note { padding: 10px 12px; }
+.ticket-notes-locked { font-size: 12px; color: var(--ink-mid); }

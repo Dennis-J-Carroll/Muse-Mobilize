@@ -1,3 +1,4 @@
+import { applyDock, type DockTarget } from './dockLayout';
 import { emptyValueHistory, rememberValue, travelValue, updateHistory, useEditHistory, type ValueHistory } from './editHistory';
 import { create } from 'zustand';
 import type { ReactNode } from 'react';
@@ -96,6 +97,8 @@ interface State {
   resizePane: (paneId: string, width: number, height: number) => void;
   floatPane: (paneId: string, bounds: { x: number; y: number; width: number; height: number }) => void;
   returnPaneToLayout: (paneId: string) => void;
+  /** Dock a pane beside another (or at the end of a region) at the given size. */
+  dockPane: (paneId: string, target: DockTarget) => void;
   raisePane: (paneId: string) => void;
   tileDocuments: () => void;
   restoreDeskPanes: (panes: DeskPane[]) => void;
@@ -422,6 +425,8 @@ export const useStore = create<State>((set, get) => ({
         canon: canon.canon, plot: plot.plot, sceneBoard: scenes.board, references: references.references, goals: goals.goals, worldMap: world.worldMap, sources: sources.sources, selection: null,
         panes: get().panes.filter((pane) => pane.binding?.type !== 'document' || opened.project.documents.some((doc) => doc.id === pane.binding?.id)),
         notice: `${direction === 'undo' ? 'Undid' : 'Redid'}: ${result.label}.`, error: null });
+      // Notes live in their own store; it imports this one, so it is loaded lazily here.
+      if (result.files.includes('threads/threads.json')) await import('./threads').then((m) => m.useThreads.getState().refresh());
       if (result.files.includes('constraints/constraints.json')) {
         const { constraints } = await api.constraints(project.id);
         if (current()) set({ constraints });
@@ -546,6 +551,10 @@ export const useStore = create<State>((set, get) => ({
     set({ panes: get().panes.map((pane) => pane.id === paneId
       ? { ...pane, sizeMode: 'normal', floating: { ...bounds, layer: pane.floating?.layer ?? layer + 1 } }
       : pane) });
+  },
+
+  dockPane(paneId, target) {
+    set({ panes: applyDock(get().panes, paneId, target) });
   },
 
   returnPaneToLayout(paneId) {

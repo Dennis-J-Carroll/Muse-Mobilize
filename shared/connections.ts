@@ -1,5 +1,5 @@
 export interface ConnectionTarget {
-  kind: 'document' | 'canon' | 'plot' | 'scene' | 'theme' | 'reference' | 'goal';
+  kind: 'document' | 'canon' | 'plot' | 'scene' | 'theme' | 'reference' | 'goal' | 'source';
   id: string;
 }
 

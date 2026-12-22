@@ -35,6 +35,13 @@ export interface Thread {
   links?: ConnectionTarget[];
   /** Passage this note is attached to; document targets only. */
   anchor?: PassageAnchor;
+  /** Ticket holding this note. Only counts while that ticket exists; see `claimedBy`. */
+  ticketId?: string;
+}
+
+/** The one definition of "claimed": the note names a ticket that still exists. */
+export function claimedBy(thread: Pick<Thread, 'ticketId'>, liveTicketIds: ReadonlySet<string>): string | null {
+  return thread.ticketId && liveTicketIds.has(thread.ticketId) ? thread.ticketId : null;
 }
 
 export interface ThreadStore { version: 1; threads: Thread[] }

@@ -30,7 +30,7 @@ export function normalizeTicket(input: any, now = new Date().toISOString()): Tic
     id: text(input?.id, 80) || randomUUID(),
     title,
     wants: text(input?.wants, L.wants),
-    threads: items(input?.threads),
+    subjects: items(input?.subjects ?? input?.threads),
     sourceRefs: refs(input?.sourceRefs),
     questions: items(input?.questions),
     status: status(input?.status),
@@ -70,12 +70,15 @@ function serialize<T>(projectDir: string, work: () => Promise<T>): Promise<T> {
   return next.finally(() => { if (queues.get(projectDir) === next) queues.delete(projectDir); });
 }
 
+// On disk subjects keep the key `threads`, so an older build reading the same project keeps them.
+const toDisk = ({ subjects, ...rest }: Ticket) => ({ ...rest, threads: subjects });
+
 async function writeTickets(projectDir: string, tickets: Ticket[]) {
   const file = ticketsPath(projectDir);
   await ensureDir(path.dirname(file));
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    await fs.writeFile(temporary, `${JSON.stringify({ version: 1, tickets }, null, 2)}\n`, 'utf8');
+    await fs.writeFile(temporary, `${JSON.stringify({ version: 1, tickets: tickets.map(toDisk) }, null, 2)}\n`, 'utf8');
     await fs.rename(temporary, file);
   } catch (error) {
     await fs.rm(temporary, { force: true });
@@ -119,7 +122,7 @@ export async function createTicket(projectDir: string, draft: TicketDraft): Prom
 export function updateTicket(projectDir: string, ticketId: string, draft: Partial<TicketDraft>) {
   return update(projectDir, ticketId, (ticket) => ({
     ...ticket,
-    ...Object.fromEntries((['title', 'wants', 'threads', 'sourceRefs', 'questions', 'status'] as const).filter((key) => draft[key] !== undefined).map((key) => [key, draft[key]])),
+    ...Object.fromEntries((['title', 'wants', 'subjects', 'sourceRefs', 'questions', 'status'] as const).filter((key) => draft[key] !== undefined).map((key) => [key, draft[key]])),
   }));
 }
 
