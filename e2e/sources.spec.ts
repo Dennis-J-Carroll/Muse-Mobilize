@@ -68,6 +68,20 @@ test('offline lexical search finds passages and opens the cited source', async (
   await expect(page.getByText('No matching passages', { exact: false })).toBeVisible();
 });
 
+test('a search without accents highlights the accented spelling in the opened source', async ({ page, projectId }) => {
+  void projectId;
+  await openTool(page, 'Sources');
+  await page.locator('input[type=file]').first().setInputFiles({
+    name: 'soren.md', mimeType: 'text/markdown',
+    buffer: Buffer.from(`${'The harbour was quiet.\n\n'.repeat(120)}Søren walked to the moon.`),
+  });
+  await page.getByLabel('Search story material').fill('soren');
+  await page.getByRole('button', { name: 'Open source', exact: true }).first().click();
+  const mark = page.locator('.source-text mark');
+  await expect(mark).toHaveText('Søren');
+  await expect(mark).toBeInViewport();
+});
+
 test('delete removes a source from the list', async ({ page, projectId }) => {
   void projectId;
   await importSources(page);
