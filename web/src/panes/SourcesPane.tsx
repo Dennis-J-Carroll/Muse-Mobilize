@@ -4,6 +4,7 @@ import { api } from '../api';
 import { openConversation } from '../conversationView';
 import { askAboutSource } from '../conversationFocus';
 import type { StorySource, SourceClassification, SourceAuthority, SourceSearchHit } from '../sources';
+import { splitHighlight } from '../sourceHighlight';
 import * as Icon from '../components/icons';
 
 /**
@@ -156,19 +157,8 @@ function SourcePreview({ sourceId, highlight }: { sourceId: string; highlight?: 
 
   // Jump to the first match when arriving from a search result.
   useEffect(() => {
-    if (!text || !highlight || !bodyRef.current) return;
-    const at = text.toLowerCase().indexOf(highlight.toLowerCase());
-    if (at === -1) return;
-    const marker = bodyRef.current.querySelector('mark');
-    const walker = document.createTreeWalker(bodyRef.current, NodeFilter.SHOW_TEXT);
-    let node: Node | null = null;
-    while ((node = walker.nextNode())) {
-      if (node.textContent && node.textContent.toLowerCase().includes(highlight.toLowerCase())) {
-        node.parentElement?.scrollIntoView({ block: 'center' });
-        break;
-      }
-    }
-    void marker;
+    if (!text || !highlight) return;
+    bodyRef.current?.querySelector('.source-text mark')?.scrollIntoView({ block: 'center' });
   }, [text, highlight]);
 
   if (!source) return <div className="pane-body pane-loading">Source not found.</div>;
@@ -202,25 +192,12 @@ function SourcePreview({ sourceId, highlight }: { sourceId: string; highlight?: 
 }
 
 function HighlightedText({ text, highlight }: { text: string; highlight: string }) {
-  const needle = highlight.trim();
-  if (!needle) return <>{text}</>;
-  const parts: (string | { match: string })[] = [];
-  const lower = text.toLowerCase();
-  const needleLower = needle.toLowerCase();
-  let at = lower.indexOf(needleLower);
-  let cursor = 0;
-  while (at !== -1) {
-    if (at > cursor) parts.push(text.slice(cursor, at));
-    parts.push({ match: text.slice(at, at + needle.length) });
-    cursor = at + needle.length;
-    at = lower.indexOf(needleLower, cursor);
-  }
-  if (cursor < text.length) parts.push(text.slice(cursor));
+  const parts = useMemo(() => splitHighlight(text, highlight), [text, highlight]);
   return (
     <>
-      {parts.map((part, index) => typeof part === 'string'
-        ? <span key={index}>{part}</span>
-        : <mark key={index}>{part.match}</mark>)}
+      {parts.map((part, index) => part.match
+        ? <mark key={index}>{part.text}</mark>
+        : <span key={index}>{part.text}</span>)}
     </>
   );
 }
