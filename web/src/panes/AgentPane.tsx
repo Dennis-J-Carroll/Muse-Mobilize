@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { PatchCard } from '../components/PatchCard';
 import type { AgentRun, Pane } from '../types';
@@ -165,6 +165,15 @@ export function AgentPane({ pane }: { pane: Pane }) {
   const settings = useStore((s) => s.settings);
   const focus = focusState.projectId === projectId && focusState.agentId === agentId && (focusState.source || focusState.ticket)
     ? { source: focusState.source, ticket: focusState.ticket } : null;
+  // Text another pane put in this agent's box (e.g. Sources "Ask Muse about this"); placed, never sent.
+  const prefill = useStore((s) => s.composerPrefill[agentId]);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (prefill === undefined) return;
+    setQ((current) => current.trim() ? `${current.trimEnd()}\n\n${prefill}` : prefill);
+    useStore.getState().clearComposerPrefill(agentId);
+    composerRef.current?.focus();
+  }, [prefill, agentId]);
 
   if (!agent) return <div className="pane-body pane-loading">Agent not found.</div>;
 
@@ -239,6 +248,7 @@ export function AgentPane({ pane }: { pane: Pane }) {
         </label>}
         <div className="compose-row">
           <textarea
+            ref={composerRef}
             rows={2}
             aria-label={`Ask ${agent.name}`}
             value={q}

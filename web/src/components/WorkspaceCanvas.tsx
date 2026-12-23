@@ -231,15 +231,15 @@ function PaneFrame({ pane, tiled, viewport, onFloat, transition, conversation = 
         <span className="pane-tools">
           {!minimized && !maximized && !tiled && focusPaneId !== pane.id && <CardPlacementMenu title={pane.title} onChoose={arrange} labels={PANE_PLACEMENT_LABELS} triggerClass="pane-arrange" />}
           <button className="pane-more" {...menu.trigger(pane.title, actions)}><Icon.Dots size={14} /><span>More</span></button>
-          {pane.floating && !minimized && <button title="Return to layout" onClick={returnToLayout}><Icon.Layers size={16} /></button>}
-          <button title={minimized ? `Restore ${pane.title} to workspace` : 'Minimize'} onClick={toggleParked}>
+          {pane.floating && !minimized && <button title="Return to layout" aria-label="Return to layout" onClick={returnToLayout}><Icon.Layers size={16} /></button>}
+          <button title={minimized ? `Restore ${pane.title} to workspace` : 'Minimize'} aria-label={minimized ? `Restore ${pane.title} to workspace` : 'Minimize'} onClick={toggleParked}>
             {minimized ? <Icon.Expand /> : <Icon.Minus />}
           </button>
           {!minimized && <button type="button" className="pane-expand" onClick={toggleMaximized} onKeyDown={onToggleKey}
             aria-pressed={maximized} aria-label={maximized ? `Restore ${pane.title} to workspace` : `Expand ${pane.title} to full workspace`} title={maximized ? 'Restore' : 'Expand'}>
             <Icon.Expand />
           </button>}
-          <button className="pane-close" title="Close" onClick={closeView}>
+          <button className="pane-close" title="Close" aria-label="Close" onClick={closeView}>
             <Icon.Close />
           </button>
         </span>

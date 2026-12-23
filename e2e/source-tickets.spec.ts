@@ -122,6 +122,24 @@ test('source gate: Muse reads the whole source, suggests a ticket the writer acc
   await expect.poll(async () => (await (await request.get(`/api/projects/${projectId}/threads`)).json()).threads[0].ticketId).toBeUndefined();
 });
 
+test('a source note opens its source when the Sources pane is not mounted yet', async ({ page, request, projectId }) => {
+  const imported = await request.post(`/api/projects/${projectId}/sources`, { data: { name: 'lonely-lantern.md', data: Buffer.from('# Lantern\n\nThe gate creaks.').toString('base64') } });
+  expect(imported.ok()).toBeTruthy();
+  const { source } = await imported.json();
+  expect((await request.post(`/api/projects/${projectId}/threads`, { data: { target: { kind: 'source', id: source.id }, text: 'Light this lantern.' } })).ok()).toBeTruthy();
+  // Load the source list, then close the pane: the note must open it again from the pending id.
+  await openTool(page, 'Sources');
+  await expect(page.getByRole('heading', { name: 'lonely-lantern', exact: true })).toBeVisible();
+  await page.locator('.pane-sources .pane-close').click();
+  await expect(page.locator('.pane-sources')).toHaveCount(0);
+  await openNotesBoard(page);
+  const board = page.locator('.threads-board');
+  await board.getByRole('navigation', { name: 'Filter notes' }).getByRole('button', { name: 'All', exact: true }).click();
+  await board.getByRole('list', { name: 'Notes' }).locator('.board-note').filter({ hasText: 'lonely-lantern' }).getByRole('button', { name: 'Open card', exact: true }).click();
+  await expect(page.getByRole('button', { name: '← All sources', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'lonely-lantern', exact: true })).toBeVisible();
+});
+
 test('tickets: notes bundle on the Board, come back while open, and go to trash with a deleted ticket', async ({ page, request, projectId }) => {
   await page.setViewportSize({ width: 1300, height: 900 });
   const { project } = await (await request.get(`/api/projects/${projectId}`)).json();

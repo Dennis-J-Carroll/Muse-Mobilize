@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { constants, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { projectDir, workspaceRoot as configuredWorkspaceRoot } from './projects.js';
+import { projectDir, workspaceRoot as configuredWorkspaceRoot, PROJECT_SCHEMA_VERSION } from './projects.js';
 import type { ProjectManifest } from './types.js';
 
 export const MAX_BACKUP_BYTES = 80 * 1024 * 1024;
@@ -191,7 +191,10 @@ function dateString(value: unknown): value is string {
 
 function validateManifest(value: unknown, sourceId: string, files: Set<string>): ProjectManifest {
   if (!record(value)) invalid('Missing or malformed project manifest.');
-  exactKeys(value, ['id', 'name', 'createdAt', 'updatedAt', 'documents']);
+  // Older backups have no schemaVersion; accept it when present, but still reject any other extra key.
+  const versioned = Object.hasOwn(value, 'schemaVersion');
+  exactKeys(value, versioned ? ['schemaVersion', 'id', 'name', 'createdAt', 'updatedAt', 'documents'] : ['id', 'name', 'createdAt', 'updatedAt', 'documents']);
+  if (versioned && (!Number.isInteger(value.schemaVersion) || (value.schemaVersion as number) < 1 || (value.schemaVersion as number) > PROJECT_SCHEMA_VERSION)) invalid('Unsupported project schema version.');
   if (value.id !== sourceId || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 1000
     || !dateString(value.createdAt) || !dateString(value.updatedAt) || !Array.isArray(value.documents)) invalid('Malformed project manifest.');
   const ids = new Set<string>();

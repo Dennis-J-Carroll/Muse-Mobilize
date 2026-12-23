@@ -637,7 +637,6 @@ export function rankPrepared(sets: { source: PreparedSource; title: string }[], 
   const rarity = idf.reduce((sum, x) => sum + x, 0);
   const PHRASE_BONUS = 3.5 + 2 * rarity;
   const PROXIMITY_BONUS = 1.2 + 0.5 * rarity;
-
   // Pass 2: score candidates.
   const scored: { cand: Cand; score: number }[] = [];
   for (const cand of cands) {

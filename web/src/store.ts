@@ -15,8 +15,7 @@ import type {
   PlotEdge, PlotEdgeRelation, PlotGraph, PlotNode, PlotNodeKind, PlotWorldRef,
   ProviderCheckResult, ProviderStatus, Region, Scene, SceneBoard, SceneStatus, SceneTheme, Selection, SettingsView, StoryImage, WorkspaceDef, WorldMap, WorldProfile,
 } from './types';
-import type { StorySource, SourceSearchHit, SourceClassification, SourceAuthority } from './sources';
-import { SOURCE_TOO_LARGE_MESSAGE, sourceFileTooLarge } from './sources';
+import { SOURCES_INITIAL, sourcesActions, type SourcesActions, type SourcesState } from './store-sources';
 
 interface DocState {
   content: string;
@@ -33,7 +32,7 @@ interface DocState {
 /** Writer-attached source/ticket for one question, plus the recent exchanges asked with the same attachment. */
 export interface AskFocus { key: string; focus: { sourceId?: string; ticketId?: string }; history: { question: string; answer: string }[] }
 
-interface State {
+export interface State extends SourcesState, SourcesActions {
   ready: boolean;
   error: string | null;
   notice: string | null;
@@ -67,11 +66,7 @@ interface State {
   worldFocusEntityId: string | null;
   plotFocusNodeId: string | null;
   sceneFocusId: string | null;
-  sources: StorySource[] | null;
-  sourcesLoadError: { code?: string; message: string } | null;
-  sourceHits: SourceSearchHit[] | null;
-  sourceHitsFor: string | null;
-  sourcesBusy: boolean;
+  composerPrefill: Record<string, string>; // agent id → text waiting to be placed in that agent's composer
 
   settings: SettingsView | null;
   providers: ProviderStatus[];
@@ -166,12 +161,8 @@ interface State {
   loadWorldMap: () => Promise<void>;
   updateWorldMap: (patch: Partial<Omit<WorldMap, 'version'>>) => Promise<WorldMap | null>;
   loadProgress: () => Promise<void>;
-  loadSources: () => Promise<void>;
-  importSource: (file: File, meta?: { classification?: SourceClassification; authority?: SourceAuthority }) => Promise<StorySource | null>;
-  updateSource: (sourceId: string, patch: { title?: string; classification?: SourceClassification; authority?: SourceAuthority }) => Promise<void>;
-  reextractSource: (sourceId: string) => Promise<void>;
-  deleteSource: (sourceId: string) => Promise<boolean>;
-  searchSources: (query: string, filters?: { classifications?: SourceClassification[]; authorities?: SourceAuthority[] }) => Promise<void>;
+  prefillComposer: (agentId: string, text: string) => void;
+  clearComposerPrefill: (agentId: string) => void;
 
   refreshEvents: () => Promise<void>;
   loadSettings: () => Promise<void>;
@@ -252,11 +243,8 @@ export const useStore = create<State>((set, get) => ({
   worldFocusEntityId: null,
   plotFocusNodeId: null,
   sceneFocusId: null,
-  sources: null,
-  sourcesLoadError: null,
-  sourceHits: null,
-  sourceHitsFor: null,
-  sourcesBusy: false,
+  ...SOURCES_INITIAL,
+  composerPrefill: {},
   settings: null,
   providers: [],
 
@@ -323,11 +311,7 @@ export const useStore = create<State>((set, get) => ({
   worldFocusEntityId: null,
   plotFocusNodeId: null,
   sceneFocusId: null,
-  sources: null,
-  sourcesLoadError: null,
-  sourceHits: null,
-  sourceHitsFor: null,
-  sourcesBusy: false, selection: null, error: null });
+  ...SOURCES_INITIAL, composerPrefill: {}, selection: null, error: null });
       const drafting = workspaces.find((w) => w.id === 'drafting') ?? workspaces[0];
       if (drafting) await get().applyWorkspace(drafting.id);
       else {
@@ -1363,118 +1347,15 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async loadSources() {
-    const session = projectSession;
-    const s = get();
-    if (!s.project) return;
-    try {
-      const { sources } = await api.sources(s.project.id);
-      if (get().project !== s.project || projectSession !== session) return;
-      set({ sources, sourcesLoadError: null });
-    } catch (err: any) {
-      if (get().project !== s.project || projectSession !== session) return;
-      set({
-        error: `Could not load sources: ${err.message}`,
-        sourcesLoadError: { code: err.code, message: err.message },
-      });
-    }
+  ...sourcesActions(set, get),
+
+  prefillComposer(agentId, text) {
+    set({ composerPrefill: { ...get().composerPrefill, [agentId]: text } });
   },
 
-  async importSource(file, meta = {}) {
-    const session = projectSession;
-    const s = get();
-    if (!s.project) return null;
-    if (sourceFileTooLarge(file)) { set({ error: `“${file.name}”: ${SOURCE_TOO_LARGE_MESSAGE}` }); return null; }
-    set({ sourcesBusy: true });
-    try {
-      const { source, duplicate } = await api.importSource(s.project.id, file, meta);
-      if (get().project !== s.project || projectSession !== session) return null;
-      const sources = get().sources;
-      set({
-        sources: sources?.some((item) => item.id === source.id)
-          ? sources.map((item) => (item.id === source.id ? source : item))
-          : [...(sources ?? []), source],
-        sourcesBusy: false,
-        notice: duplicate ? `Already in Sources: “${source.title}” was added earlier and was not duplicated.` : null,
-      });
-      await get().refreshEvents();
-      return source;
-    } catch (err: any) {
-      if (get().project !== s.project || projectSession !== session) return null;
-      set({ error: err.message, sourcesBusy: false });
-      return null;
-    }
-  },
-
-  async updateSource(sourceId, patch) {
-    const session = projectSession;
-    const s = get();
-    if (!s.project) return;
-    try {
-      const { source } = await api.updateSource(s.project.id, sourceId, patch);
-      if (get().project !== s.project || projectSession !== session) return;
-      set({ sources: (get().sources ?? []).map((item) => (item.id === sourceId ? source : item)) });
-    } catch (err: any) {
-      if (get().project !== s.project || projectSession !== session) return;
-      set({ error: err.message });
-    }
-  },
-
-  async reextractSource(sourceId) {
-    const session = projectSession;
-    const s = get();
-    if (!s.project) return;
-    set({ sourcesBusy: true });
-    try {
-      const { source } = await api.reextractSource(s.project.id, sourceId);
-      if (get().project !== s.project || projectSession !== session) return;
-      set({
-        sources: (get().sources ?? []).map((item) => (item.id === sourceId ? source : item)),
-        sourcesBusy: false,
-        notice: source.extractionStatus === 'ready' ? `Source “${source.title}” is indexed.` : null,
-      });
-      await get().refreshEvents();
-    } catch (err: any) {
-      if (get().project !== s.project || projectSession !== session) return;
-      set({ error: err.message, sourcesBusy: false });
-    }
-  },
-
-  async deleteSource(sourceId) {
-    const session = projectSession;
-    const s = get();
-    if (!s.project) return false;
-    try {
-      await api.deleteSource(s.project.id, sourceId);
-      if (get().project !== s.project || projectSession !== session) return false;
-      set({ sources: (get().sources ?? []).filter((item) => item.id !== sourceId) });
-      await get().refreshEvents();
-      return true;
-    } catch (err: any) {
-      if (get().project !== s.project || projectSession !== session) return false;
-      set({ error: err.message });
-      return false;
-    }
-  },
-
-  async searchSources(query, filters = {}) {
-    const session = projectSession;
-    const s = get();
-    if (!s.project) return;
-    const trimmed = query.trim();
-    if (!trimmed) {
-      set({ sourceHits: null, sourceHitsFor: null });
-      return;
-    }
-    set({ sourcesBusy: true });
-    try {
-      const { hits } = await api.searchSources(s.project.id, { query: trimmed, ...filters });
-      if (get().project !== s.project || projectSession !== session) return;
-      set({ sourceHits: hits, sourceHitsFor: trimmed, sourcesBusy: false });
-    } catch (err: any) {
-      if (get().project !== s.project || projectSession !== session) return;
-      set({ error: `Search failed: ${err.message}`, sourcesBusy: false });
-    }
+  clearComposerPrefill(agentId) {
+    const { [agentId]: _gone, ...rest } = get().composerPrefill;
+    set({ composerPrefill: rest });
   },
 
   async refreshEvents() {

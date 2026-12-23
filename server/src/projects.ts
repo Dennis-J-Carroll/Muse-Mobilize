@@ -15,6 +15,17 @@ import type { AgentDef, DocumentMeta, ProjectManifest } from './types.js';
  * opaque database, which is non-negotiable §34.13.
  */
 
+/** project.json format written by this build. Bump when the manifest shape changes. */
+export const PROJECT_SCHEMA_VERSION = 1;
+
+/** Upgrades an older manifest in memory; refuses one written by a newer Muse instead of silently dropping its fields. */
+export function ensureSchema(m: ProjectManifest): ProjectManifest {
+  const v = m.schemaVersion ?? 1;
+  if (!Number.isInteger(v) || v < 1) throw new ValidationError('Project manifest has an invalid schemaVersion.', 'invalid_schema');
+  if (v > PROJECT_SCHEMA_VERSION) throw new ValidationError(`This project was saved by a newer version of Muse (schema ${v}). Update Muse to open it.`, 'newer_schema');
+  return m.schemaVersion === v ? m : { ...m, schemaVersion: v };
+}
+
 export async function workspaceRoot(): Promise<string> {
   const s = await readSettings();
   await ensureDir(s.workspaceRoot);
@@ -62,7 +73,7 @@ export async function createProject(name: string, idea = ''): Promise<ProjectMan
     { id: 'outline', title: 'Outline', kind: 'outline', path: 'outline/outline.md', order: 2 },
     { id: 'notes', title: 'Scratchpad', kind: 'notes', path: 'notes/scratchpad.md', order: 3 },
   ];
-  const manifest: ProjectManifest = { id, name, createdAt: now, updatedAt: now, documents };
+  const manifest: ProjectManifest = { schemaVersion: PROJECT_SCHEMA_VERSION, id, name, createdAt: now, updatedAt: now, documents };
 
   for (const sub of ['manuscript', 'outline', 'notes', 'canon/characters', 'assets', '.muse/snapshots', 'agents', 'workspaces']) {
     await ensureDir(safeJoin(dir, sub));
@@ -86,7 +97,7 @@ export async function createProject(name: string, idea = ''): Promise<ProjectMan
 
 export async function readManifest(projectId: string): Promise<ProjectManifest> {
   const dir = await projectDir(projectId);
-  return JSON.parse(await fs.readFile(safeJoin(dir, 'project.json'), 'utf8'));
+  return ensureSchema(JSON.parse(await fs.readFile(safeJoin(dir, 'project.json'), 'utf8')));
 }
 
 async function writeManifest(projectId: string, m: ProjectManifest): Promise<void> {
