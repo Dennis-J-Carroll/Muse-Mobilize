@@ -41,6 +41,11 @@ Writer's browser
 - **Server:** one Linux server running Docker Compose. Muse has no public ports; the tunnel dials out.
 - **App:** one image for all writers, running the existing trial mode (`MUSE_TRIAL=1`,
   `MUSE_TRIAL_SETUP=0`) with the built web interface. Runs as a non-root user.
+- **Settings each copy needs:** `MUSE_TRIAL_ROOT` and `MUSE_CONFIG_DIR` on the writer's disk (trial mode
+  refuses to start without them), `MUSE_WEB_DIR` for the interface, and `MUSE_HOST=0.0.0.0` so the tunnel can
+  reach it inside its private network. `add-writer` also writes a `settings.json` with
+  `defaultProvider: "google"` and `googleModel`. The key alone is not enough: without this, the copy uses the
+  offline Mock provider, and writers cannot change it.
 - **Separation:** each writer has their own container, disk, and Docker network. Only the tunnel joins
   every network, so one copy cannot reach another.
 - **Login:** one Access application per hostname, allowing that writer's email with a one-time PIN. The
@@ -48,7 +53,10 @@ Writer's browser
   for one writer's copy is rejected by another's. A route without an `audTag` must not be generated.
 - **Disk:** each writer gets a fixed-size 5 GB filesystem. One writer cannot fill the server, and Muse's
   archive code already checks free space on the disk it writes to.
-- **Domain:** required. `algebraic-flow.vercel.app` cannot hold these subdomains. Plan on the
+- **Upload size:** Cloudflare's Free and Pro plans [reject requests over 100 MB](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/).
+  Muse accepts restores up to about 2 GB, sent as one request, so larger ones fail through the web link.
+  For the beta, Dennis restores those on the server. Splitting uploads into parts can come later.
+- **Domain:** required. Keep writer addresses one level deep (`sam.<domain>`). `algebraic-flow.vercel.app` cannot hold these subdomains. Plan on the
   domain's DNS being managed by Cloudflare; confirm this at setup.
 
 ## AI: using Google Pro
@@ -84,7 +92,8 @@ Source pages: [plan credits](https://aistudio.google.com/docs/google-ai-plans),
    asks for confirmation.
 4. `backup` and `restore`.
 5. App: replace the "Trial connection" wording with MM-beta wording, add Feedback and Privacy links, and
-   hide **Edit in Vortex** when the server has no Vortex editor, since that link would fail.
+   hide **Edit in Vortex** when the server has no Vortex editor, since that link would fail. In the beta,
+   refuse a restore file over 100 MB before uploading, with a message to contact the host.
 
 **Land first:** the archive upload and cancel fixes tested on 2026-12-22 are still uncommitted in the
 `app-interface-codebase-review-b225a2` worktree (`claude/fix-upload-idle-timer`). They affect backup uploads,
@@ -118,10 +127,11 @@ The privacy section and invite must say:
 3. From inside A's container, B's container is unreachable.
 4. Two test copies hold different projects, undo history, and AI counters.
 5. Creating, saving, and uploading work through the real address. This matters because trial mode rejects
-   requests whose `Origin` and `Host` differ.
+   requests whose `Origin` and `Host` differ. A restore just under 100 MB succeeds; a larger one gets the
+   clear message, and the server-side restore works for it.
 6. Writing survives a restart, an image update, and a restore onto a clean server.
 7. A full disk in A leaves B working.
-8. With AI unavailable, writing and saving still work and the message is clear.
+8. A real Gemini reply arrives in a writer's copy. With AI unavailable, writing and saving still work and the message is clear.
 9. Memory is measured with five copies running, and the server is sized from that.
 
 Dennis's own copy goes first, then one trusted writer for a week, then the rest.
