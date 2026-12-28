@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { CONFIG_DIR, SETTINGS_FILE, DEFAULT_WORKSPACE_ROOT, ensureDir, exists } from './paths.js';
 import type { Settings } from './types.js';
+import { betaInfo, vortexEditorAvailable } from './beta.js';
 import { trialEnabled, trialSettings, trialSetup, TRIAL_PROVIDERS } from './trial.js';
 
 const DEFAULTS: Settings = {
@@ -48,7 +49,10 @@ export async function writeSettings(patch: Partial<Settings>): Promise<Settings>
 
 /** Never send secrets back to the browser — only whether they are set. */
 export function redact(s: Settings) {
+  const beta = betaInfo();
   return {
+    ...(beta ? { beta } : {}),
+    vortexEditor: vortexEditorAvailable(),
     ...(trialEnabled() ? { trial: true, trialSetup: trialSetup() } : {}),
     workspaceRoot: s.workspaceRoot,
     anthropicModel: s.anthropicModel,
