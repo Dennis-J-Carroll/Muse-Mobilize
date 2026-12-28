@@ -1,6 +1,6 @@
 # MM-beta hosting: one private Muse per writer
 
-Date: 2026-12-28. Status: awaiting Dennis's approval. Nothing here is built, bought, or published yet.
+Date: 2026-12-28. Status: approved by Dennis on 2026-12-28. Nothing here is built, bought, or published yet.
 
 ## Intent
 
@@ -51,7 +51,8 @@ Writer's browser
 - **Login:** one Access application per hostname, allowing that writer's email with a one-time PIN. The
   tunnel route also sets `access.required`, `teamName`, and that application's `audTag`, so a token
   for one writer's copy is rejected by another's. A route without an `audTag` must not be generated.
-- **Disk:** each writer gets a fixed-size 5 GB filesystem. One writer cannot fill the server, and Muse's
+- **Disk:** each writer gets a fixed-size 10 GB filesystem (raised from 5 GB during planning: Muse needs about
+  2.5 GB free for any restore). One writer cannot fill the server, and Muse's
   archive code already checks free space on the disk it writes to.
 - **Upload size:** Cloudflare's Free and Pro plans [reject requests over 100 MB](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/).
   Muse accepts restores up to about 2 GB, sent as one request, so larger ones fail through the web link.
@@ -146,7 +147,7 @@ Each purchase, publish step, and invitation needs his OK at the time.
 
 ## Calls made here, open to correction
 
-5 GB per writer; $10 monthly AI cap; Gemini as the only provider; 14 daily and 8 weekly backups; Google Form
+10 GB per writer; $10 monthly AI cap; Gemini as the only provider; 14 daily and 8 weekly backups; Google Form
 for requests; Access applications made by hand; names in links (a writer can choose a pen name).
 
 ## Left to the builder
