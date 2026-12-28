@@ -8,6 +8,7 @@ import { createServer } from 'vite';
 // Each run owns this directory and both ports. Never reuse the writer's server,
 // settings, credentials, or projects for browser fixtures.
 const root = await mkdtemp(path.join(tmpdir(), 'muse-browser-'));
+const port = Number(process.env.MUSE_E2E_PORT ?? 5277);
 const configDir = path.join(root, 'config');
 await mkdir(configDir);
 await writeFile(path.join(configDir, 'settings.json'), JSON.stringify({
@@ -16,7 +17,7 @@ await writeFile(path.join(configDir, 'settings.json'), JSON.stringify({
 }));
 
 const runtime = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {
-  env: { ...process.env, MUSE_CONFIG_DIR: configDir, MUSE_PORT: '5278' },
+  env: { ...process.env, MUSE_CONFIG_DIR: configDir, MUSE_PORT: String(port + 1) },
   stdio: 'inherit',
 });
 let web: Awaited<ReturnType<typeof createServer>> | undefined;
@@ -42,8 +43,8 @@ try {
     configFile: path.resolve('web/vite.config.ts'),
     root: path.resolve('web'),
     server: {
-      host: '127.0.0.1', port: 5277, strictPort: true, open: false,
-      proxy: { '/api': { target: 'http://127.0.0.1:5278', changeOrigin: true } },
+      host: '127.0.0.1', port, strictPort: true, open: false,
+      proxy: { '/api': { target: `http://127.0.0.1:${port + 1}`, changeOrigin: true } },
     },
   });
   await web.listen();
