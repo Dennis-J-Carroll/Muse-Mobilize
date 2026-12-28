@@ -94,6 +94,50 @@ test('declared and actual upload sizes, malformed ZIP, idle upload, disk and quo
   await assert.rejects(quota.jobs.createImport('test.zip', 1), /Managed temporary storage/);
 });
 
+/** Stand in for a busy disk: saving a job in `state` takes `ms` longer than usual. */
+function slowJournal(manager: ArchiveJobs, state: string, ms: number) {
+  const jobs = manager as unknown as { persist(job: { state: string }): Promise<void> };
+  const persist = jobs.persist.bind(manager);
+  jobs.persist = async job => {
+    const slow = job.state === state;
+    await persist(job);
+    if (slow) await new Promise(resolve => setTimeout(resolve, ms));
+  };
+}
+
+test('a slow journal write after the last byte is not mistaken for an idle upload', async t => {
+  const f = await fixture(t, { uploadIdleMs: 40 });
+  slowJournal(f.jobs, 'validating', 120);
+  const job = await f.jobs.createImport('invalid.zip', 4);
+  await f.jobs.upload(job.id, Readable.from([Buffer.from('oops')]));
+  const done = await settled(f.jobs, job.id);
+  assert.equal(done.state, 'failed', JSON.stringify(done.error));
+  assert.doesNotMatch(done.error?.message ?? '', /stopped sending/);
+});
+
+test('an oversized upload keeps its own error when the stream is slow to close', async t => {
+  const f = await fixture(t, { uploadIdleMs: 40 });
+  const job = await f.jobs.createImport('large.zip', 1);
+  const input = new Readable({
+    read() { this.push(Buffer.alloc(2)); },
+    destroy(error, done) { setTimeout(() => done(error), 120); },
+  });
+  const result = await f.jobs.upload(job.id, input);
+  assert.equal(result.state, 'failed', JSON.stringify(result.error));
+  assert.equal(result.error?.code, 'BACKUP_TOO_LARGE');
+});
+
+test('a new archive waits for a cancelled import to finish cleaning up', async t => {
+  const f = await fixture(t);
+  slowJournal(f.jobs, 'cancelled', 120);
+  const waiting = await f.jobs.createImport('waiting.zip', 1);
+  const cancelling = f.jobs.cancel(waiting.id);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const next = await f.jobs.createExport('sample', f.source);
+  assert.equal((await cancelling).state, 'cancelled');
+  assert.equal((await settled(f.jobs, next.id)).state, 'ready');
+});
+
 test('ready jobs survive restart and expiry removes only registered artifacts', async t => {
   const f = await fixture(t, { lifetimeMs: 2000 });
   const ready = await exported(f);

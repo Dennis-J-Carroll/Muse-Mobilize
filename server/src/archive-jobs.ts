@@ -259,9 +259,12 @@ export class ArchiveJobs {
     runtime.done = (async () => {
       try {
         await pipeline(input, new Transform({ transform(chunk: Buffer, _encoding, cb) {
-          job.bytes += chunk.length; resetIdle();
+          job.bytes += chunk.length; clearTimeout(idle);
           if (job.bytes > job.declaredSize! || job.bytes > limits.upload) { cb(new BackupError(413, 'BACKUP_TOO_LARGE', 'Uploaded bytes exceed declared archive size.')); return; }
-          cb(null, chunk);
+          resetIdle(); cb(null, chunk);
+        }, flush(cb) {
+          // The sender is done. Time spent on disk writes from here on is not an idle upload.
+          clearTimeout(idle); cb();
         } }), createWriteStream(path.join(this.work(id), 'upload'), { flags: 'wx', mode: 0o600 }), { signal: runtime.abort!.signal });
         if (job.bytes !== job.declaredSize) throw new BackupError(400, 'TRUNCATED_UPLOAD', 'Upload ended before declared file size.');
         job.state = 'validating'; job.bytes = 0; await this.persist(job);
@@ -338,7 +341,12 @@ export class ArchiveJobs {
       if (runtime.done) { await runtime.done; return this.view(job); }
     }
     job.state = 'cancelled'; job.expiresAt = Date.now() + this.lifetime; job.error = { code: 'ARCHIVE_CANCELLED', message: reason };
-    await this.clean(job); await this.persist(job); this.release(id);
+    const cleanup = (async () => {
+      try { await this.clean(job); await this.persist(job); } finally { this.release(id); }
+    })();
+    // The job already reads as cancelled, so lock() and get() need something to wait on.
+    if (runtime) runtime.done = cleanup;
+    await cleanup;
     return this.view(job);
   }
   async download(id: string) {
