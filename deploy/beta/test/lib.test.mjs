@@ -75,6 +75,12 @@ test('removed writers have no copy and no route', () => {
   assert.doesNotMatch(renderTunnel(beta, [sam, gone]), /ada/);
 });
 
+test('a pending writer has a copy but no public address', () => {
+  const pending = { ...ada, pending: true };
+  assert.ok(services([sam, pending]).ada);
+  assert.doesNotMatch(renderTunnel(beta, [sam, pending]), /ada/);
+});
+
 test('only a redirect to this team\'s login page counts as protected', () => {
   assert.equal(loginLocation(beta, 302, 'https://team.cloudflareaccess.com/cdn-cgi/access/login/sam.muse.test'), true);
   assert.equal(loginLocation(beta, 200, 'https://team.cloudflareaccess.com/'), false);

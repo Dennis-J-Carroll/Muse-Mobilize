@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { renderCompose } from '../lib.mjs';
+import { createOps } from '../ops.mjs';
 
 const exec = promisify(execFile);
 const image = process.env.MUSE_BETA_IMAGE ?? 'muse-beta:test';
@@ -74,6 +75,26 @@ test('two copies stay separate and private', async t => {
     assert.equal((await request('sam', 'POST', '/api/projects', { host: 'sam.muse.test', origin: 'https://other.test' }, { name: 'x' })).status, 403);
     assert.equal((await request('sam', 'PUT', '/api/settings', {}, { defaultProvider: 'openai' })).status, 403);
     assert.doesNotMatch((await request('sam', 'GET', '/api/settings')).body, /not-a-real-key/);
+  });
+
+  await t.test('the host can restore a writer\'s backup without the web limit', async () => {
+    const { projects: [{ id }] } = JSON.parse((await request('sam', 'GET', '/api/projects')).body);
+    let job = JSON.parse((await request('sam', 'POST', `/api/projects/${id}/backup-jobs`, {}, {})).body);
+    for (let i = 0; i < 40 && job.state !== 'ready'; i++) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      job = JSON.parse((await request('sam', 'GET', `/api/archive-jobs/${job.id}`)).body);
+    }
+    assert.equal(job.state, 'ready', JSON.stringify(job));
+    const zip = path.join(root, 'story.muse-backup.zip');
+    await fs.writeFile(zip, Buffer.from(await inside('sam', `fetch('http://127.0.0.1:5178/api/archive-jobs/${job.id}/download').then(r=>r.arrayBuffer()).then(b=>console.log(Buffer.from(b).toString('base64')))`), 'base64'));
+    await fs.writeFile(path.join(root, 'beta.json'), JSON.stringify({ domain: 'muse.test', team: 'team' }));
+    await fs.writeFile(path.join(root, 'writers.json'), JSON.stringify(writers));
+    const ops = createOps({ root, secrets, fetch, log() {}, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+      run: async (command, args) => command === 'mountpoint' ? { stdout: '' } : exec(command, args, { timeout: 100_000 }) });
+    await ops.importArchive('sam', zip);
+    const names = JSON.parse((await request('sam', 'GET', '/api/projects')).body).projects.map(item => item.name);
+    assert.equal(names.filter(name => name.includes('Sam secret story')).length, 2, names.join());
+    await assert.rejects(exec('docker', ['inspect', 'muse-beta-import-sam']));
   });
 
   await t.test('a copy whose disk is missing refuses to start', async () => {

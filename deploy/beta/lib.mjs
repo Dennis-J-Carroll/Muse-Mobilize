@@ -31,10 +31,17 @@ export function validateWriter(writer, existing) {
   return { ...writer, name, email, image: validateImage(writer.image) };
 }
 
-const active = writers => writers.filter(writer => !writer.removed);
+export const active = writers => writers.filter(writer => !writer.removed);
 const literal = value => String(value ?? '').replaceAll('$', '$$$$'); // Compose expands $NAME; $$ is a plain dollar sign.
 const logging = { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } };
 const locked = { cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], restart: 'unless-stopped', logging };
+
+/** What every copy of Muse needs, without the web upload limit. */
+export const writerEnvironment = beta => ({
+  MUSE_TRIAL: '1', MUSE_TRIAL_SETUP: '0', MUSE_BETA: '1', MUSE_HOST: '0.0.0.0', MUSE_PORT: String(PORT),
+  MUSE_TRIAL_ROOT: '/data/projects', MUSE_CONFIG_DIR: '/data/config',
+  MUSE_FEEDBACK_URL: literal(beta.feedbackUrl), MUSE_PRIVACY_URL: literal(beta.privacyUrl),
+});
 
 /** Compose reads JSON as YAML, so no YAML library is needed. */
 export function renderCompose(beta, writers) {
@@ -51,11 +58,7 @@ export function renderCompose(beta, writers) {
       pids_limit: 256,
       networks: [network],
       env_file: [`${secrets}/gemini.env`],
-      environment: {
-        MUSE_TRIAL: '1', MUSE_TRIAL_SETUP: '0', MUSE_BETA: '1', MUSE_HOST: '0.0.0.0', MUSE_PORT: String(PORT),
-        MUSE_TRIAL_ROOT: '/data/projects', MUSE_CONFIG_DIR: '/data/config', MUSE_MAX_RESTORE_BYTES: String(RESTORE_LIMIT),
-        MUSE_FEEDBACK_URL: literal(beta.feedbackUrl), MUSE_PRIVACY_URL: literal(beta.privacyUrl),
-      },
+      environment: { ...writerEnvironment(beta), MUSE_MAX_RESTORE_BYTES: String(RESTORE_LIMIT) },
       // "data" exists only inside the writer's own disk. If that disk is not mounted, refuse to start
       // rather than show an empty Muse and save new writing in the wrong place.
       volumes: [{ type: 'bind', source: path.join(beta.root, 'writers', writer.name, 'data'), target: '/data', bind: { create_host_path: false } }],
@@ -76,7 +79,8 @@ export function renderCompose(beta, writers) {
 }
 
 export function renderTunnel(beta, writers) {
-  const routes = active(writers).map(writer => {
+  // A pending writer has a copy but no public address yet.
+  const routes = active(writers).filter(writer => !writer.pending).map(writer => {
     if (!isTag(writer.aud)) throw new Error(`Writer "${writer.name}" has no valid login audience tag.`);
     return { hostname: `${writer.name}.${beta.domain}`, service: `http://${writer.name}:${PORT}`,
       originRequest: { access: { required: true, teamName: beta.team, audTag: [writer.aud] } } };
