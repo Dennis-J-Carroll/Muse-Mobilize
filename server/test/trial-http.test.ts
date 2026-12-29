@@ -21,6 +21,7 @@ test('isolated trial HTTP serves built UI, locks configuration, and permits tria
   const child = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], { cwd: repo, stdio: 'pipe', env: {
     ...process.env, MUSE_TRIAL: '1', MUSE_TRIAL_SETUP: '0', MUSE_TRIAL_ROOT: projects, MUSE_CONFIG_DIR: config,
     MUSE_HOST: '127.0.0.1', MUSE_PORT: String(port), MUSE_WEB_DIR: web,
+    MUSE_BETA: '1', MUSE_FEEDBACK_URL: 'https://feedback.example/form', MUSE_MAX_RESTORE_BYTES: '100000000',
   } });
   let output = ''; child.stderr.on('data', data => { output += data; }); child.stdout.resume();
   t.after(async () => {
@@ -39,6 +40,13 @@ test('isolated trial HTTP serves built UI, locks configuration, and permits tria
   assert.equal(settings.settings.workspaceRoot, projects);
   assert.equal(settings.settings.trial, true); assert.equal(settings.settings.trialSetup, false);
   assert.deepEqual(settings.providers.map((item: { id: string }) => item.id), ['mock']);
+  assert.deepEqual(settings.settings.beta, { feedbackUrl: 'https://feedback.example/form' });
+  assert.equal(typeof settings.settings.vortexEditor, 'boolean');
+  const tooLarge = await fetch(base + '/api/backup-imports', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ filename: 'big.zip', size: 100_000_001 }) });
+  assert.equal(tooLarge.status, 413);
+  const refusal = await tooLarge.json();
+  assert.equal(refusal.code, 'RESTORE_TOO_LARGE_FOR_WEB');
+  assert.match(refusal.error, /Ask your host to restore it/);
   for (const [route, method] of [['/api/settings', 'PUT'], ['/api/providers/mock/test', 'POST'], ['/api/local-models/qwen/install', 'POST']]) {
     const denied = await fetch(base + route, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ workspaceRoot: '/personal' }) });
     assert.equal(denied.status, 403);

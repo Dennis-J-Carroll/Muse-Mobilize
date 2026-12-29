@@ -7,7 +7,6 @@ import { CONFIG_DIR } from './paths.js';
 import { historyStatus, recordEdit, recordRejectable, restoreEdit, withProjectEdit } from './history.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import {
   listProjects, createProject, readManifest, readDocument, writeDocument, createDocument,
@@ -59,6 +58,7 @@ import { buildContext } from './context.js';
 import { readBinder, saveBinder, previewBinder, verifyBinderSnapshot, packageBinder } from './binder.js';
 import { applyRecordProposal, previewRecordProposal, RecordProposalError } from './record-proposals.js';
 import { trialGuard, trialEnabled } from './trial.js';
+import { vortexEditorPath } from './beta.js';
 import { hostGuard } from './host-guard.js';
 
 const app = express();
@@ -548,8 +548,7 @@ app.get('/api/vortex/editor', wrap(async (req, res) => {
   const referenceId = String(req.query.reference ?? '');
   if (!/^[a-z0-9-]{1,100}$/i.test(projectId) || !/^[a-f0-9-]{36}$/i.test(referenceId)) throw new Error('Valid Muse page link required.');
   await openVortexPage(await projectDir(projectId), referenceId);
-  const defaultVortex = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../Vortex/Vortex.html');
-  const html = await fs.readFile(process.env.MUSE_VORTEX_HTML_PATH || defaultVortex, 'utf8');
+  const html = await fs.readFile(vortexEditorPath(), 'utf8');
   res.type('html').set('cache-control', 'no-store').send(html);
 }));
 

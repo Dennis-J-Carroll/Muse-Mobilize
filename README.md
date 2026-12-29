@@ -82,6 +82,9 @@ No API key is needed to try it. The default provider is **Mock (offline)**,
 which walks the whole path — it comments on your real selection, raises a real
 consultation with another agent, and proposes a real patch anchored to your text.
 
+To let a few invited writers use Muse in a browser, each with a private copy, see
+[Host MM-beta](deploy/beta/README.md).
+
 ## Writing surface
 
 **Premise Builder**, under Story Idea, keeps one working premise, five logline

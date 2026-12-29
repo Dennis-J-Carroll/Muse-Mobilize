@@ -2,12 +2,14 @@ import { editionCatalog } from './edition-export.js';
 import express from 'express';
 import { ArchiveJobs } from './archive-jobs.js';
 import { BackupError } from './backups.js';
+import { maxRestoreBytes } from './beta.js';
 
 /** Register before express.json: archive uploads must remain raw request streams. */
 export function registerArchiveRoutes(app: express.Express, jobs: ArchiveJobs, resolve: {
   projectDir: (id: string) => Promise<string>; workspaceRoot: () => Promise<string>;
 }) {
   const json = express.json({ limit: '16kb' });
+  const webLimit = maxRestoreBytes(); // Read once so a bad value stops startup, not a restore.
   const run = (handler: express.RequestHandler): express.RequestHandler => async (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     try { await handler(req, res, next); }
@@ -32,6 +34,9 @@ export function registerArchiveRoutes(app: express.Express, jobs: ArchiveJobs, r
     res.type('application/json').sendFile(await jobs.editionPreview(req.params.jobId));
   }));
   app.post('/api/backup-imports', json, run(async (req, res) => {
+    if (webLimit !== null && typeof req.body?.size === 'number' && req.body.size > webLimit) {
+      throw new BackupError(413, 'RESTORE_TOO_LARGE_FOR_WEB', `This backup is over ${Math.floor(webLimit / 1_000_000)} MB, too large to restore through the web link. Ask your host to restore it for you.`);
+    }
     res.status(202).json(await jobs.createImport(req.body?.filename, req.body?.size));
   }));
   app.put('/api/archive-jobs/:jobId/upload', run(async (req, res) => {

@@ -1,0 +1,13 @@
+# Allowlist: local keys, projects, and git history must never reach the image.
+*
+!package.json
+!package-lock.json
+!server
+!web
+!shared
+!scripts
+**/node_modules
+**/dist
+**/test
+**/.env*
+**/.muse-local

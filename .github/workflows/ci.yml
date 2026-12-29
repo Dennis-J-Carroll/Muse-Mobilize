@@ -21,6 +21,16 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+  beta:
+    name: MM-beta deployment
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm run test:beta
+      - run: npm run test:beta:docker
   browser:
     name: Browser tests (Chromium)
     runs-on: ubuntu-latest

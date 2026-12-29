@@ -487,6 +487,10 @@ export type ProviderCheckResult =
 export interface SettingsView {
   trial?: boolean;
   trialSetup?: boolean;
+  /** Present only on a hosted MM-beta copy. */
+  beta?: { feedbackUrl?: string; privacyUrl?: string };
+  /** False when this server has no Vortex editor to open. */
+  vortexEditor?: boolean;
   workspaceRoot: string;
   anthropicModel?: string;
   anthropicKeySet: boolean;

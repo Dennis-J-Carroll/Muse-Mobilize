@@ -27,6 +27,8 @@
     "share:start": "npm run build && node scripts/share-trial.mjs",
     "pretest:browser": "node scripts/require-node.cjs",
     "test:browser": "playwright test",
+    "test:beta": "node --test deploy/beta/test/lib.test.mjs deploy/beta/test/ops.test.mjs deploy/beta/test/cli.test.mjs",
+    "test:beta:docker": "docker build -q -t muse-beta:test . && node --test deploy/beta/test/isolation.test.mjs",
     "test:mobilize": "node skills/mobilize/tests/mobilize.test.mjs"
   },
   "devDependencies": {

@@ -113,9 +113,15 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     <div className="modal settings-modal trial-settings-modal" role="dialog" aria-modal="true" aria-labelledby="trial-settings-title" onMouseDown={event => event.stopPropagation()}>
       <header className="settings-head">
         <div>
-          <h2 id="trial-settings-title">Trial connection</h2>
-          <p>Your host manages the AI connection and trial folder. You can write, arrange cards, and save projects here.</p>
+          <h2 id="trial-settings-title">{settings.beta ? 'MM-beta' : 'Trial connection'}</h2>
+          <p>{settings.beta
+            ? 'This is your private copy of Muse. Your host manages the AI connection. Asking Muse for help sends the relevant story text to Google.'
+            : 'Your host manages the AI connection and trial folder. You can write, arrange cards, and save projects here.'}</p>
           <p>Current engine: {providers.find(provider => provider.id === settings.defaultProvider)?.label ?? settings.defaultProvider}.</p>
+          {(settings.beta?.feedbackUrl || settings.beta?.privacyUrl) && <p className="beta-links">
+            {settings.beta.feedbackUrl && <a href={settings.beta.feedbackUrl} target="_blank" rel="noreferrer">Send feedback</a>}
+            {settings.beta.privacyUrl && <a href={settings.beta.privacyUrl} target="_blank" rel="noreferrer">Privacy</a>}
+          </p>}
         </div>
         <button type="button" className="icon-btn settings-close" aria-label="Close settings" onClick={onClose}>×</button>
       </header>

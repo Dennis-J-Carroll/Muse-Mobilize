@@ -191,6 +191,7 @@ export function ReferencesPane() {
   const plot = useStore((s) => s.plot);
   const scenes = useStore((s) => s.sceneBoard);
   const project = useStore((s) => s.project);
+  const vortexEditor = useStore((s) => s.settings?.vortexEditor !== false);
   const [filter, setFilter] = useState<'all' | StoryReferenceKind>('all');
   const [query, setQuery] = useState('');
 
@@ -216,7 +217,7 @@ export function ReferencesPane() {
       {references.items.length > 0 && !items.length && <div className="story-empty compact"><h3>No matching references</h3><p>Change filter or search phrase.</p></div>}
       <div className="reference-grid">{items.map((item) => <article className={`reference-card kind-${item.kind}`} key={item.id}>
         <button className="reference-card-open" aria-label={`Edit ${item.title}`} onClick={() => openDrawer(item)}><div className="reference-visual"><RefVisual item={item} /></div><div className="reference-card-copy"><span>{item.kind === 'link' ? 'Web source' : item.kind}</span><h3>{item.title}</h3>{item.kind === 'quote' && item.images[0] && <blockquote>“{item.quote}”</blockquote>}{item.attribution && <p className="reference-by">{item.attribution}</p>}{item.notes && <p>{item.notes}</p>}</div></button>
-        <footer><div>{item.entityRefs.slice(0, 4).map((link) => { const option = optionMap.get(`${link.kind}:${link.refId}`); return <span key={`${link.kind}:${link.refId}`}>{option?.label ?? 'Missing link'}</span>; })}{item.entityRefs.length > 4 && <span>+{item.entityRefs.length - 4}</span>}</div>{item.kind === 'image' && item.images[0]?.src.startsWith('/api/projects/') && project && <a href={`/api/vortex/editor?project=${encodeURIComponent(project.id)}&reference=${encodeURIComponent(item.id)}`} target="_blank" rel="noopener" aria-label={`Edit ${item.title} in Vortex`} onClick={(event) => event.stopPropagation()}>Edit in Vortex ↗</a>}{(item.sourceUrl || item.url) && <a href={item.sourceUrl || item.url} target="_blank" rel="noreferrer" aria-label={`Open source for ${item.title}`} onClick={(event) => event.stopPropagation()}>Source ↗</a>}</footer>
+        <footer><div>{item.entityRefs.slice(0, 4).map((link) => { const option = optionMap.get(`${link.kind}:${link.refId}`); return <span key={`${link.kind}:${link.refId}`}>{option?.label ?? 'Missing link'}</span>; })}{item.entityRefs.length > 4 && <span>+{item.entityRefs.length - 4}</span>}</div>{vortexEditor && item.kind === 'image' && item.images[0]?.src.startsWith('/api/projects/') && project && <a href={`/api/vortex/editor?project=${encodeURIComponent(project.id)}&reference=${encodeURIComponent(item.id)}`} target="_blank" rel="noopener" aria-label={`Edit ${item.title} in Vortex`} onClick={(event) => event.stopPropagation()}>Edit in Vortex ↗</a>}{(item.sourceUrl || item.url) && <a href={item.sourceUrl || item.url} target="_blank" rel="noreferrer" aria-label={`Open source for ${item.title}`} onClick={(event) => event.stopPropagation()}>Source ↗</a>}</footer>
       </article>)}</div>
     </main>
   </div>;
