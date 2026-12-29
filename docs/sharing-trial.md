@@ -1,5 +1,7 @@
 # Share an isolated Muse trial
 
+For separate private copies at permanent addresses, use [MM-beta](../deploy/beta/README.md) instead.
+
 Use a separate trial instance for a trusted tester. Do not tunnel the everyday development server: the normal local app has no login, and its settings can change the projects folder.
 
 The trial launcher serves the built interface, stores projects and credentials under the ignored `.muse-local/share/` folder, and binds only to loopback. It never copies personal projects, provider keys, or inherited provider-key environment variables.
