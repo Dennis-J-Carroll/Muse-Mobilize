@@ -208,16 +208,22 @@ export function createOps({ root = '/srv/muse-beta', secrets = SECRETS_DIR, fsta
     const chosen = wanted === 'latest' ? list.filter(item => !isSafety(item)).at(-1) : list.find(item => wanted.length >= 8 && item.id.startsWith(wanted));
     if (!chosen) throw new Error(`No backup "${wanted}" exists for "${name}".`);
     await sync();
-    const file = image(name), fresh = `${file}.restoring`, previous = `${file}.previous`, staging = at('restoring', name);
+    const file = image(name), fresh = `${file}.restoring`, staging = at('restoring', name);
+    let previous = `${file}.previous`;
     const had = await exists(file) || await exists(previous);
-    if (had) await mountDisk(name);
+    // A disk that cannot be opened must not block its own replacement. It is set aside, since it could not be backed up.
+    const damaged = had && await mountDisk(name).then(() => false, error => {
+      log(`${name}'s current disk will not open and may be damaged. Continuing without a safety backup. ${error.message}`);
+      return true;
+    });
+    if (damaged) previous = `${file}.damaged-${now().toISOString().replace(/[:.]/g, '-')}`;
     const clearStaging = async () => { await unmount(staging); await fs.rmdir(staging).catch(absent); await discard(fresh); };
     let swapping = false;
     try {
       await clearStaging();
       if (had) {
         await stop(name);
-        if ((await fs.readdir(path.join(data(name), 'projects')).catch(absent))?.length) await archive(name, ['--tag', 'safety']);
+        if (!damaged && (await fs.readdir(path.join(data(name), 'projects')).catch(absent))?.length) await archive(name, ['--tag', 'safety']);
       }
       await makeDisk(fresh);
       await mount(fresh, staging);
@@ -251,11 +257,12 @@ export function createOps({ root = '/srv/muse-beta', secrets = SECRETS_DIR, fsta
         });
       }
       await attempt(clearStaging);
-      if (had) await attempt(async () => { await mountDisk(name); await start(name); });
+      if (had && !damaged) await attempt(async () => { await mountDisk(name); await start(name); });
       throw new Error(`${name} was not restored.${had ? ' The current files were kept or put back.' : ''} ${problems.join('\n')}`);
     }
     await clearStaging();
-    await discard(previous); // Also in the safety backup made above.
+    if (damaged) log(`The damaged disk was kept as ${previous}. It uses 10 GB. Delete it when you no longer need it.`);
+    else await discard(previous); // Also in the safety backup made above.
     log(`Restored ${name} from ${chosen.time}.`);
   }
 

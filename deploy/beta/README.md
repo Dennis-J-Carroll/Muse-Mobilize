@@ -206,6 +206,7 @@ If a copy is broken, these commands still work on it.
 
 - **Undo damage to a writer's files.** This replaces all their files with the latest backup, after saving the current
   ones. The copy is offline until it finishes. If the restored copy doesn't start, the current files are put back.
+  This also works if the writer's disk is damaged: the old disk is kept aside, and the command says where.
 
 ```bash
 sudo beta restore sam
@@ -250,7 +251,19 @@ before `sudo beta up`:
 sudo beta set --tunnel NEW-TUNNEL-ID
 ```
 
-Practise a restore before inviting anyone, and every few months after.
+### Rehearse before inviting anyone
+
+These commands are tested with stand-ins for disks and Cloudflare, so prove them on your real server first. Using your
+own copy, with a few pages in it:
+
+1. Add your copy, sign in, and restart the server. Your pages should come back by themselves.
+2. Run `sudo beta backup --all`, change a page, and restore. The earlier page should return.
+3. Start another restore and press Ctrl-C partway. Your current pages should still be there.
+4. Add a second test writer, then remove and destroy them. Your copy should be unaffected.
+5. Follow "Replace a lost server" on a temporary server, up to the restore commands. Don't run `beta up` there while
+   the first server is on.
+
+Repeat step 2 every few months.
 
 ## Remove a writer
 

@@ -414,6 +414,19 @@ test('real restic: back up, change, restore, then erase', { skip: process.env.MU
   await fs.writeFile(chapter, 'Overwritten');
   await s.ops.restore('sam');
   assert.equal(await fs.readFile(chapter, 'utf8'), 'First draft — é\n');
+
+  // A replacement server: only the backup store and its password survive.
+  await s.ops.backup('--all');
+  const fresh = await server(t, { passthrough: ['restic'] });
+  await fs.rm(fresh.root, { recursive: true });
+  await fs.copyFile(path.join(s.secrets, 'restic.env'), path.join(fresh.secrets, 'restic.env'));
+  await fresh.ops.recover();
+  assert.deepEqual(await fresh.registry(), await s.registry());
+  assert.equal(JSON.parse(await fs.readFile(path.join(fresh.root, 'beta.json'), 'utf8')).domain, config.domain);
+  assert.match(fresh.logs.join('\n'), /beta restore sam/);
+  await fresh.ops.restore('sam');
+  assert.equal(await fs.readFile(path.join(fresh.data('sam'), 'projects/chapter.md'), 'utf8'), 'First draft — é\n');
+
   await s.ops.remove('sam'); await s.ops.destroy('sam', { confirm: 'sam' });
   const list = async tag => JSON.parse((await exec('restic', ['snapshots', '--json', '--tag', tag], { env })).stdout) ?? [];
   assert.equal((await list('writer:sam')).length, 0);
@@ -428,4 +441,26 @@ test('a version is built from the commit recorded for it, and never replaced', a
   s.images.clear(); s.commit = 'd'.repeat(40); s.calls.length = 0; // A replacement server with newer code.
   await s.ops.build('0.1.0', '/src');
   assert.ok(s.calls.some(line => line.includes('worktree add') && line.endsWith('c'.repeat(40))));
+});
+
+test('a damaged disk can be restored over, and is kept aside', async t => {
+  const s = await server(t);
+  await s.ops.add(person('sam', 'a'));
+  s.snapshots = [snapshot(s, 'sam', 'aaaa1111', '2026-12-27T03:00:00Z')];
+  await fs.writeFile(path.join(s.data('sam'), 'projects/unsaved.txt'), 'maybe recoverable');
+  await s.unmountAll();
+  let restoring = false;
+  s.during = async line => { if (line.startsWith('restic restore')) restoring = true; };
+  const damaged = line => line.startsWith('mount ') && line.endsWith('writers/sam') && !restoring;
+
+  s.fail = line => damaged(line) || line.startsWith('restic restore');
+  await assert.rejects(s.ops.restore('sam'), /damaged|not restored/);
+  assert.deepEqual(await fs.readdir(path.join(s.root, 'disks')), ['sam.img']);
+
+  s.fail = damaged;
+  await s.ops.restore('sam');
+  assert.deepEqual(await fs.readdir(path.join(s.data('sam'), 'projects')), ['old.muse']);
+  const aside = (await fs.readdir(path.join(s.root, 'disks'))).find(file => file.includes('damaged'));
+  assert.equal(await fs.readFile(path.join(s.root, 'disks', aside, 'data/projects/unsaved.txt'), 'utf8'), 'maybe recoverable');
+  assert.match(s.logs.join('\n'), /damaged/);
 });
