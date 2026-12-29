@@ -89,7 +89,7 @@ test('two copies stay separate and private', async t => {
     await fs.writeFile(zip, Buffer.from(await inside('sam', `fetch('http://127.0.0.1:5178/api/archive-jobs/${job.id}/download').then(r=>r.arrayBuffer()).then(b=>console.log(Buffer.from(b).toString('base64')))`), 'base64'));
     await fs.writeFile(path.join(root, 'beta.json'), JSON.stringify({ domain: 'muse.test', team: 'team' }));
     await fs.writeFile(path.join(root, 'writers.json'), JSON.stringify(writers));
-    const ops = createOps({ root, secrets, fetch, log() {}, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+    const ops = createOps({ root, secrets, lockFile: path.join(root, 'lock'), fetch, log() {}, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
       run: async (command, args) => command === 'mountpoint' ? { stdout: '' } : exec(command, args, { timeout: 100_000 }) });
     await ops.importArchive('sam', zip);
     const names = JSON.parse((await request('sam', 'GET', '/api/projects')).body).projects.map(item => item.name);

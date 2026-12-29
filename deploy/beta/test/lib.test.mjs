@@ -69,6 +69,12 @@ test('every route checks the login for that writer, and unknown addresses get no
   assert.throws(() => renderTunnel(beta, [{ ...sam, aud: '' }]), /tag/i);
 });
 
+test('the tunnel reports healthy only when connected, on a private address', () => {
+  const { cloudflared } = services([sam]);
+  assert.deepEqual(cloudflared.healthcheck.test, ['CMD', 'cloudflared', 'tunnel', '--metrics', '127.0.0.1:20241', 'ready']);
+  assert.ok(cloudflared.command.join(' ').includes('--metrics 127.0.0.1:20241'));
+});
+
 test('removed writers have no copy and no route', () => {
   const gone = { ...ada, removed: '2026-12-28T00:00:00.000Z' };
   assert.deepEqual(Object.keys(services([sam, gone])).sort(), ['cloudflared', 'sam']);

@@ -5,6 +5,7 @@ export const RESTORE_LIMIT = 100_000_000; // Cloudflare refuses larger uploads o
 export const SECRETS_DIR = '/etc/muse-beta';
 const RESERVED = new Set(['www', 'mail', 'beta', 'api', 'admin', 'cloudflared']);
 const PORT = 5178;
+const METRICS = '127.0.0.1:20241'; // Reachable only inside the tunnel's own container.
 
 const isTag = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
@@ -68,7 +69,9 @@ export function renderCompose(beta, writers) {
     ...locked,
     image: beta.cloudflaredImage ?? 'cloudflare/cloudflared:2026.11.0',
     user: '0:0', // Reads the root-only credentials file; it has no other privileges.
-    command: ['tunnel', '--no-autoupdate', '--config', '/etc/cloudflared/config.yml', 'run'],
+    command: ['tunnel', '--no-autoupdate', '--metrics', METRICS, '--config', '/etc/cloudflared/config.yml', 'run'],
+    // Healthy means connected to Cloudflare, not merely running.
+    healthcheck: { test: ['CMD', 'cloudflared', 'tunnel', '--metrics', METRICS, 'ready'], interval: '5s', timeout: '5s', retries: 6, start_period: '45s' },
     networks: Object.keys(networks),
     volumes: [
       { type: 'bind', source: path.join(beta.root, 'tunnel.yml'), target: '/etc/cloudflared/config.yml', read_only: true, bind: { create_host_path: false } },
